@@ -7,7 +7,6 @@ tests/
 tcip-projects/
 data/
 references/pdf/
-.review-corpus/
 
 **/__pycache__/
 **/*.pyc

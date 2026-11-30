@@ -5,9 +5,6 @@
 /tcip-projects/
 /data/
 
-# ── Review corpus (478-agent review output; evidence for the refactor, ~70MB) ──
-/.review-corpus/
-
 # ── Python ────────────────────────────────────────────────────────────────
 __pycache__/
 *.pyc
