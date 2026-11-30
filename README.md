@@ -237,6 +237,13 @@ Not built yet:
   server directly).
 - Cloud or multi-user storage; the store is local SQLite and files.
 - Hosted, multi-user deployment; the GUI binds to loopback as a single-operator desktop tool.
+- BreedBase as the trait source: a breeding program's traits read from its BreedBase over BrAPI.
+  `crops.yml` stands in for it until that lands, and goes with it.
+- Crop onboarding by a breeder: a crop and its traits added through the platform with no code
+  change. The six crops are fixed in `crops.yml` today.
+- An update path: a new release installed over the previous one with a project intact, and
+  documented recovery from a job that will not end, a session that will not start or a project that
+  will not open. No persisted format is frozen below `1.0.0`; see [STABILITY.md](STABILITY.md).
 
 ## Security and data egress
 
