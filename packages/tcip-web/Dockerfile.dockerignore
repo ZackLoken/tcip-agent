@@ -3,7 +3,6 @@
 .git/
 .claude/
 .tcip/
-docs/
 tests/
 tcip-projects/
 data/

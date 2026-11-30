@@ -7,7 +7,7 @@
     "tools",
     "tests"
   ],
-  "exclude": ["**/node_modules", "**/__pycache__", "packages/tcip-web/static", "docs"],
+  "exclude": ["**/node_modules", "**/__pycache__", "packages/tcip-web/static"],
   "extraPaths": [
     "packages/tcip-store/src",
     "packages/tcip-annotation/src",

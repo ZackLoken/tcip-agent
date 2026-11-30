@@ -124,5 +124,5 @@ naming `--project` until a project is created, and the knowledge tools work.
   refuses. It never restates a rule from this file or a package `CLAUDE.md`, never names its
   callers, and never explains a rejected alternative; those live in the change's design issue or
   nowhere.
-- `docs/` and `.claude/` are local, gitignored dev tooling, except the generated skills under
+- `.claude/` is local, gitignored dev tooling, except the generated skills under
   `.claude/skills/`, which are tracked.

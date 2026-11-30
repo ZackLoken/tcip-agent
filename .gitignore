@@ -33,26 +33,16 @@ node_modules/
 *.tsbuildinfo
 packages/tcip-web/src/tcip_web/static/
 
-# ── Retired VS Code extension build output ───────────────────────────────
-packages/tcip-vscode/out/
-
 # ── Claude Code config (dev tooling for working on TCIP; not something the shipped ──
 # ── platform uses at runtime) ────────────────────────────────────────────────
 .claude/*
 # The generated skills are a build product of the knowledge documents (see
-# scripts/generate_harness_discovery.py) and are tracked, unlike the rest of .claude/.
+# tools/generate_harness_discovery.py) and are tracked, unlike the rest of .claude/.
 !.claude/skills/
-
-# ── Refactor process docs (current-task/recent-summary/decisions/grounding: dev-process ──
-# ── tracking, not something the shipped platform needs) ─────────────────────
-/docs/
 
 # ── Editor workspace files ────────────────────────────────────────────────
 .vscode/
 *.code-workspace
-
-# ── Planning and working documents ───────────────────────────────────────
-VISION_AGENT_PLAN.md
 
 # ── Tool / cache directories ────────────────────────────────────────────
 .pytest_cache/
@@ -65,9 +55,6 @@ htmlcov/
 packages/tcip-web/frontend/coverage/
 # vitest writes its results under the directory `npm --prefix` runs from, the repo root.
 .vite/
-
-# ── Rust (if agent shell is rebuilt) ─────────────────────────────────────
-/tcip-agent/target/
 
 # ── Editor / OS ──────────────────────────────────────────────────────────
 *.bak
@@ -89,7 +76,6 @@ Thumbs.db
 *.log
 tensorboard_runs/
 *.zip
-/.review-corpus
 
 # Papers cited in references/: not tracked (redistribution of paywalled PDFs, and size).
 # The metadata, quotes, and anchors beside them are tracked and CI-checkable.
