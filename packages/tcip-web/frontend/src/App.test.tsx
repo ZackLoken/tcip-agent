@@ -285,7 +285,7 @@ describe("App notifications area", () => {
     expect(screen.getByRole("button", { name: /a problem is ongoing/ })).toBeInTheDocument();
   });
 
-  it("opens and closes over the project shell without remounting it", async () => {
+  it("opens and minimizes beside the project shell without remounting it", async () => {
     render(<App />);
     await screen.findByRole("tablist");
     const button = screen.getByRole("button", { name: "Notifications" });

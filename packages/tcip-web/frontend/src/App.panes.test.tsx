@@ -2,11 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Panel, PanelEnvelope } from "@/api/types.generated";
-import { loadOf } from "@/test/annotate";
-import { BAND_ANSWERS } from "@/test/bands";
 import { LABEL_ANSWERS } from "@/test/labels";
 import { openedAs, PICKER, PROJECT_FIXTURES } from "@/test/projectRecords";
-import { SESSION_ANSWERS } from "@/test/sessions";
 import { SUBJECT_SELECT_ANSWER } from "@/test/store";
 import { TERMINAL_ANSWERS } from "@/test/terminal";
 
@@ -148,19 +145,16 @@ afterEach(cleanup);
  *  leaves it; answers its store. */
 async function loadedPage() {
   vi.resetModules();
-  const [{ default: App }, { useStore }, { api }, { sessionsApi }, { subjectsApi }] =
+  const [{ default: App }, { useStore }, { api }, { answerAnnotateMount }, { subjectsApi }] =
     await Promise.all([
       import("@/App"),
       import("@/store"),
       import("@/api/client"),
-      import("@/api/sessions"),
+      import("@/test/annotate"),
       import("@/api/subjects"),
     ]);
   vi.mocked(api.projects.list).mockResolvedValue(PROJECT_FIXTURES.picker);
-  vi.spyOn(api.annotate, "load").mockImplementation((path) => Promise.resolve(loadOf(path)));
-  vi.spyOn(api.images, "bands").mockResolvedValue(BAND_ANSWERS.plain);
-  vi.spyOn(api.images, "viewReads").mockResolvedValue({ reads: [] });
-  vi.spyOn(sessionsApi, "imageEvent").mockResolvedValue(SESSION_ANSWERS.landed);
+  answerAnnotateMount();
   vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
   useStore.getState().setUser("grower");
   useStore.setState((s) => ({
@@ -251,9 +245,18 @@ describe("App panes beside the work area", () => {
   it("keeps the work area mounted, the canvas's state and the session through Reset layout and each pane's moves", async () => {
     const useStore = await loadedPage();
     const body = await screen.findByRole("tabpanel", { name: "Annotate" });
+    await screen.findByRole("button", { name: "Flag" });
+    act(() => {
+      useStore.getState().setFocus({ kind: "box", index: 0 });
+      useStore.getState().setView({ scale: 2, offset_x: 5, offset_y: 7 });
+    });
     toggleTerminal();
     await openedSocket(0);
     const { canvas, gui } = useStore.getState();
+    expect([canvas.focus, gui.view]).toEqual([
+      { kind: "box", index: 0 },
+      { scale: 2, offset_x: 5, offset_y: 7 },
+    ]);
 
     fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     fromPanesMenu("Minimize notifications");
@@ -269,6 +272,44 @@ describe("App panes beside the work area", () => {
     expect(stateSocket.close).not.toHaveBeenCalled();
     expect(terminalApi.end).not.toHaveBeenCalled();
     expect(useStore.getState().terminalSession).toBe(SESSION_ID);
+  });
+
+  it("reads the agent toggle, the Panes menu, then the notifications button at the top bar's right", async () => {
+    await loadedPage();
+    const toggle = screen.getByRole("button", { name: "Toggle agent terminal" });
+    const panes = screen.getByRole("button", { name: "Panes" });
+    const notifications = screen.getByRole("button", { name: /^Notifications/ });
+    expect(toggle.compareDocumentPosition(panes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      panes.compareDocumentPosition(notifications) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("reaches each pane command by its name from the keyboard, one that cannot run keeping its reason", async () => {
+    await loadedPage();
+    const panes = screen.getByRole("button", { name: "Panes" });
+    panes.focus();
+    fireEvent.click(panes);
+    const menu = screen.getByRole("menu", { name: "Panes" });
+    const names = [
+      "Open agent terminal",
+      "Minimize agent terminal",
+      "Close agent terminal",
+      "Open notifications",
+      "Minimize notifications",
+      "Close notifications",
+      "Reset layout",
+    ];
+    for (const [step, name] of names.entries()) {
+      if (step > 0) fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+      expect(within(menu).getByRole("menuitem", { name })).toHaveFocus();
+    }
+    const minimize = within(menu).getByRole("menuitem", { name: "Minimize notifications" });
+    expect(minimize).toHaveAttribute("aria-disabled", "true");
+    expect(minimize).toHaveAccessibleDescription("The notifications pane is closed.");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(panes).toHaveFocus();
   });
 
   it("restores the arrangement at the next start with the terminal minimized, creating no session", async () => {
