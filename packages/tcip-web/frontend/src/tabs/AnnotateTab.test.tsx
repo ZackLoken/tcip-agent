@@ -3282,7 +3282,7 @@ describe("AnnotateTab review symbology", () => {
   const position = () => screen.getByRole("textbox", { name: "Item position" });
   const scopes = () =>
     Array.from(
-      screen.getByRole("combobox", { name: "Step through" }).querySelectorAll("option"),
+      screen.getByRole("combobox", { name: "Review" }).querySelectorAll("option"),
       (o) => o.textContent,
     );
   const down = async () => {
@@ -3440,7 +3440,7 @@ describe("AnnotateTab review symbology", () => {
     // The left and right arrows still step images, never items.
     expect(useStore.getState().gui.dataset?.current_image_index).toBe(0);
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Step through" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Review" }), {
       target: { value: "unreviewed" },
     });
     await flush();
@@ -4231,7 +4231,7 @@ describe("AnnotateTab flags", () => {
         .filter((t) => t.getAttribute("data-text") === FLAG_MARK.glyph),
     ).not.toHaveLength(0);
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Step through" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Review" }), {
       target: { value: "flagged" },
     });
     await flush();
@@ -5238,7 +5238,7 @@ describe("AnnotateTab while the canvas holds no document of the image in view", 
   /** The item counts the strip's step control names, scope by scope. */
   const scopeCounts = () =>
     Array.from(
-      screen.getByRole("combobox", { name: "Step through" }).querySelectorAll("option"),
+      screen.getByRole("combobox", { name: "Review" }).querySelectorAll("option"),
       (o) => o.textContent,
     );
 

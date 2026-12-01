@@ -96,7 +96,7 @@ describe("ReviewStrip", () => {
       target: { value: "proposal_only" },
     });
     expect(h.onFilters).toHaveBeenCalledWith({ confidence: 0.42, match: "proposal_only" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Step through" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Review" }), {
       target: { value: "flagged" },
     });
     expect(h.onScope).toHaveBeenCalledWith("flagged");
@@ -114,11 +114,15 @@ describe("ReviewStrip", () => {
     expect(screen.queryByRole("combobox", { name: "Item type" })).not.toBeInTheDocument();
   });
 
+  it("labels the scope it steps through Review, its accessible name the same word", () => {
+    renderStrip();
+    const scope = screen.getByRole("combobox", { name: "Review" });
+    expect(scope.closest("label")?.firstChild?.textContent?.trim()).toBe("Review");
+  });
+
   it("names each scope with its count and shows the position in the review path", () => {
     renderStrip();
-    const options = screen
-      .getByRole("combobox", { name: "Step through" })
-      .querySelectorAll("option");
+    const options = screen.getByRole("combobox", { name: "Review" }).querySelectorAll("option");
     expect(Array.from(options, (o) => o.textContent)).toEqual([
       "all (7)",
       "unreviewed (3)",
