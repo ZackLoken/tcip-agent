@@ -45,7 +45,7 @@ import {
   TOOL_SELECTION,
 } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
-import { dockWithNotificationsOpen, measureWindow, PANE_FOCUS } from "@/test/dock";
+import { dockWithNotificationsOpen, measureWindow, mountCommandRow, PANE_FOCUS } from "@/test/dock";
 import {
   LABEL_ANSWERS,
   SERVED_ATTRIBUTES,
@@ -317,6 +317,7 @@ function heldSaves(): PromiseWithResolvers<LoadedSave>[] {
 beforeEach(() => {
   useStore.setState(initialStoreState, true);
   useStore.getState().setUser("grower");
+  mountCommandRow();
   setupDataset();
   loadSpy = answerAnnotateMount();
   saveSpy = vi.spyOn(api.annotate, "save").mockResolvedValue(LANDED.box);

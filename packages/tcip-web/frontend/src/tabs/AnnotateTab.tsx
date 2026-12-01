@@ -28,6 +28,7 @@ import { ReviewStrip } from "@/components/annotate/ReviewStrip";
 import { SnapIndicator } from "@/components/annotate/SnapIndicator";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { CanvasStage } from "@/components/Canvas/CanvasStage";
+import { InCommandRow } from "@/components/Dock";
 import { NotificationItem } from "@/components/Notifications";
 import { TabHeading } from "@/components/TabHeading";
 import { useBandSelection } from "@/hooks/useBandSelection";
@@ -1877,22 +1878,24 @@ export function AnnotateTab() {
   if (!imgPath || !currentImageName) {
     return (
       <div className="flex-1 flex flex-col min-h-0">
-        <AnnotateToolbar
-          onSave={() => void save()}
-          onCancelSave={cancelSave}
-          saveDisabled={saveDisabled}
-          dirty={canvas.dirty}
-          bandChoice={bandChoice}
-          subjectState={null}
-          onComplete={(next) => void markComplete(next)}
-          proposing={proposing}
-          onPhrase={(phrase) => void findByPhrase(phrase)}
-          onPropose={proposeHeld}
-          view={shown}
-          onView={setShown}
-          predictionsAvailable={!!bucket}
-          focused={null}
-        />
+        <InCommandRow>
+          <AnnotateToolbar
+            onSave={() => void save()}
+            onCancelSave={cancelSave}
+            saveDisabled={saveDisabled}
+            dirty={canvas.dirty}
+            bandChoice={bandChoice}
+            subjectState={null}
+            onComplete={(next) => void markComplete(next)}
+            proposing={proposing}
+            onPhrase={(phrase) => void findByPhrase(phrase)}
+            onPropose={proposeHeld}
+            view={shown}
+            onView={setShown}
+            predictionsAvailable={!!bucket}
+            focused={null}
+          />
+        </InCommandRow>
         <div className="flex-1 flex items-center justify-center bg-tcip-canvas px-4">
           <p className="text-tcip-muted">No image. Choose a date with images.</p>
         </div>
@@ -1910,54 +1913,56 @@ export function AnnotateTab() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <TabHeading tab="annotate" />
-      <AnnotateToolbar
-        onSave={() => void save()}
-        onCancelSave={cancelSave}
-        saveDisabled={saveDisabled}
-        dirty={canvas.dirty}
-        bandChoice={bandChoice}
-        subjectState={subjectState}
-        onComplete={(next) => void markComplete(next)}
-        proposing={proposing}
-        onPhrase={(phrase) => void findByPhrase(phrase)}
-        onPropose={proposeHeld}
-        view={shown}
-        onView={setShown}
-        predictionsAvailable={!!bucket}
-        focused={focused}
-      />
-      <ReviewStrip
-        reviewing={reviewing}
-        operatingPoint={operatingPoint}
-        filters={filters}
-        onFilters={setFilters}
-        scope={scope}
-        onScope={setScope}
-        canAccept={acceptTarget !== null}
-        canReject={rejectTarget !== null}
-        flagRefusal={labelsReason}
-        scopeCounts={{
-          all: kept.length,
-          unreviewed: unreviewedKept.length,
-          flagged: scopedOrder(kept, "flagged").length,
-        }}
-        flagCount={openFlags.length}
-        flags={focused ? focused.flags : imageFlags(onPage.flags)}
-        flagsOpen={flagsOpen}
-        onFlagsOpen={setFlagsOpen}
-        onFlag={raiseFlag}
-        onResolve={resolveFlag}
-        focused={focused}
-        position={position}
-        total={order.length}
-        onStep={stepItem}
-        onJump={jumpToItem}
-        onAccept={() => void decide("accept")}
-        acceptAllCount={drawnProposals.length}
-        onAcceptAll={() => void acceptAll()}
-        onEdit={() => void edit()}
-        onReject={() => void decide("reject")}
-      />
+      <InCommandRow>
+        <AnnotateToolbar
+          onSave={() => void save()}
+          onCancelSave={cancelSave}
+          saveDisabled={saveDisabled}
+          dirty={canvas.dirty}
+          bandChoice={bandChoice}
+          subjectState={subjectState}
+          onComplete={(next) => void markComplete(next)}
+          proposing={proposing}
+          onPhrase={(phrase) => void findByPhrase(phrase)}
+          onPropose={proposeHeld}
+          view={shown}
+          onView={setShown}
+          predictionsAvailable={!!bucket}
+          focused={focused}
+        />
+        <ReviewStrip
+          reviewing={reviewing}
+          operatingPoint={operatingPoint}
+          filters={filters}
+          onFilters={setFilters}
+          scope={scope}
+          onScope={setScope}
+          canAccept={acceptTarget !== null}
+          canReject={rejectTarget !== null}
+          flagRefusal={labelsReason}
+          scopeCounts={{
+            all: kept.length,
+            unreviewed: unreviewedKept.length,
+            flagged: scopedOrder(kept, "flagged").length,
+          }}
+          flagCount={openFlags.length}
+          flags={focused ? focused.flags : imageFlags(onPage.flags)}
+          flagsOpen={flagsOpen}
+          onFlagsOpen={setFlagsOpen}
+          onFlag={raiseFlag}
+          onResolve={resolveFlag}
+          focused={focused}
+          position={position}
+          total={order.length}
+          onStep={stepItem}
+          onJump={jumpToItem}
+          onAccept={() => void decide("accept")}
+          acceptAllCount={drawnProposals.length}
+          onAcceptAll={() => void acceptAll()}
+          onEdit={() => void edit()}
+          onReject={() => void decide("reject")}
+        />
+      </InCommandRow>
       <div className="flex-1 flex min-h-0">
         <div
           ref={canvasColumnRef}
