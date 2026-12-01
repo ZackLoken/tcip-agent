@@ -237,10 +237,11 @@ def _capture_counts(
 ) -> CaptureLabelCounts:
     """Return what the label documents of ``stems`` in ``capture`` under ``root`` hold.
 
-    Each document is read once; one the reader refuses, or whose ``width`` and ``height`` are
-    neither each a number nor both absent (:func:`_is_frame`), is named under
-    ``documents_unreadable``. The subjects are those ``registry`` declares, in declared order,
-    then any other an annotation carries or a live completion mark names, sorted.
+    Each document is read once; one the reader refuses or raises on while validating its
+    content, or whose ``width`` and ``height`` are neither each a number nor both absent
+    (:func:`_is_frame`), is named under ``documents_unreadable``. The subjects are those
+    ``registry`` declares, in declared order, then any other an annotation carries or a live
+    completion mark names, sorted.
     """
     from tcip_annotation.json_io import (
         UnreadableLabelDocumentError,
@@ -253,7 +254,7 @@ def _capture_counts(
     for stem in stems:
         try:
             document = read_label_document(label_key(root, capture, stem))
-        except UnreadableLabelDocumentError:
+        except (UnreadableLabelDocumentError, ValueError):
             unreadable.append(stem)
             continue
         if _is_frame(document.width, document.height):
@@ -280,10 +281,10 @@ def summarize_labels(project: Path, dataset_root: str) -> LabelSummary:
     """Summarize what a dataset's label documents hold, per capture and subject; writes nothing.
 
     Every label document the dataset's store holds is read once, grouped by its capture; a
-    capture holding no label document is not listed. A document that will not read, or whose
-    frame is not two numbers nor absent whole, is named by its stem under its capture's
-    ``documents_unreadable`` and counted in nothing else, so a capture's ``documents_read`` plus
-    its unreadable ones is every label document it holds. Each capture
+    capture holding no label document is not listed. A document the label reader will not read
+    or raises on, or whose frame is not two numbers nor absent whole, is named by its stem under
+    its capture's ``documents_unreadable`` and counted in nothing else, so a capture's
+    ``documents_read`` plus its unreadable ones is every label document it holds. Each capture
     lists every subject the dataset's registry declares, with zeros where it holds none, and
     every other subject an annotation carries or a live completion mark names, as
     :class:`SubjectLabelCounts` counts them: annotation records, by attribute value, by

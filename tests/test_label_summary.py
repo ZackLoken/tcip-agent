@@ -503,11 +503,31 @@ UNFRAMED = {
 }
 """Documents the reader returns whose frame is no pair of numbers and not absent whole."""
 
+COLLAPSING_MARKED = json.dumps(
+    {
+        "annotations": [{"subject": "bud", "bbox": [1, 1, 0.001, 0.001]}],
+        "width": SIZE,
+        "height": SIZE,
+        "complete": {
+            "bud": [
+                {
+                    "rect": [0, 0, SIZE, SIZE],
+                    "by": BREEDER,
+                    "at": "2025-09-14T00:00:00+00:00",
+                    "digest": "0000000000000000",
+                    "proposals_hidden": False,
+                }
+            ]
+        },
+    }
+).encode()
+"""A document whose box rounds to no extent on the stored grid, beside a mark on its subject."""
+
 
 @pytest.mark.parametrize(
     "damage",
-    [UNDECODABLE, *UNFRAMED.values()],
-    ids=["undecodable", *UNFRAMED],
+    [UNDECODABLE, *UNFRAMED.values(), COLLAPSING_MARKED],
+    ids=["undecodable", *UNFRAMED, "collapsing_box_marked"],
 )
 def test_a_document_that_will_not_read_is_named_and_the_rest_are_counted(
     project: Path, bound: BoundProject, damage: bytes
