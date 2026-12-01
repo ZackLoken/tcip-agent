@@ -248,19 +248,6 @@ def test_serve_domain_knowledge_with_a_name_returns_that_documents_body() -> (
     assert result["content"] == read_document("delivery")
 
 
-def test_the_training_document_tells_the_agent_a_launched_run_is_its_to_watch() -> (
-    None
-):
-    """The served training document says who watches a launched run and what is said first."""
-    from tcip_mcp.tools.knowledge_tools import serve_domain_knowledge
-
-    content = " ".join(serve_domain_knowledge("training")["content"].split())
-
-    assert "A run you launch is yours to watch." in content
-    assert "what would make you cancel it" in content
-    assert "then do it without being asked" in content
-
-
 def test_the_trait_vocabulary_is_served_whole_by_its_name() -> None:
     """``serve_domain_knowledge(name='crops')`` returns ``crops.yml`` byte for byte."""
     from tcip_mcp.tools.knowledge_tools import serve_domain_knowledge

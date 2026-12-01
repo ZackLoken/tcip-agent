@@ -51,8 +51,9 @@ POSTURE_FACTS = (
     f"goes to {report_friction.__name__} the moment it happens",
     f"is itself a {report_friction.__name__}, never a silent skip",
     f"ends with {write_retrospective.__name__}",
-    "It proposes no fix",
-    "Write American English in everything a person reads",
+    "- A friction report says what happened and what it cost.",
+    "It proposes no fix; the fix is the platform team's.",
+    "- Write American English in everything a person reads: messages, reports, records and files.",
 )
 """The sentences every orientation but a resume's tells the agent about reporting and writing."""
 
@@ -212,6 +213,18 @@ def test_each_harnesss_new_session_reports_and_is_told_the_whole_orientation(
         *POSTURE_FACTS,
     ):
         assert fact in text, fact
+
+
+def test_the_training_document_tells_the_agent_a_launched_run_is_its_to_watch() -> (
+    None
+):
+    """The served training document says who watches a launched run and what is said first."""
+    content = " ".join(serve_domain_knowledge("training")["content"].split())
+
+    assert (
+        "A run you launch is yours to watch. Before launching, say what you will check while "
+        "it runs, when, and what would make you cancel it; then do it without being asked."
+    ) in content
 
 
 def test_a_session_for_no_project_is_told_to_report_once_it_has_one() -> None:
