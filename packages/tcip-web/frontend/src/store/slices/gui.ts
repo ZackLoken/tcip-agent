@@ -38,8 +38,18 @@ export function valueTarget(focused: ReviewItem | null, subject: string): Annota
     : null;
 }
 
+/** An annotation's `attributes` once `value` of `attribute` is chosen for it (null unsets it), or
+ *  null when they already hold that, so choosing the value held changes nothing. */
+export function valueChosen(
+  attributes: Record<string, string>,
+  attribute: string,
+  value: string | null,
+): Record<string, string> | null {
+  return (attributes[attribute] ?? null) === value ? null : withValue(attributes, attribute, value);
+}
+
 /** `values` with `attribute` set to `value`, or without it when `value` is null. */
-export function withValue(
+function withValue(
   values: Record<string, string>,
   attribute: string,
   value: string | null,
@@ -95,9 +105,10 @@ export interface GuiSlice {
   wsEpoch: string | null;
   /** The image the Annotate canvas last showed, kept past the tab's unmount. */
   canvasShownImage: CaptureImage | null;
-  /** The attribute values a newly drawn box of each subject takes; kept in this browser alone. */
+  /** The attribute values a newly drawn box of each subject takes; held by this page only, sent
+   *  nowhere and empty again after a reload. */
   activeValues: ActiveValues;
-  /** What the canvas's outline colors say. */
+  /** What the canvas's outline colors say; held by this page only, the attribute after a reload. */
   colorBy: ColorBy;
   /** Whether the help overlay is open. */
   helpOpen: boolean;
@@ -126,15 +137,14 @@ export interface GuiSlice {
   setMode: (mode: Mode) => void;
   setActiveSubject: (subject: string | null) => void;
   setCanvasShownImage: (image: CaptureImage | null) => void;
-  /** Choose `value` of `subject`'s `attribute`. With `target`, an annotation of `subject`, it
-   *  takes the value, or loses it when it already holds it, as one undoable edit; the active
-   *  value then follows what the annotation holds. Without one, the active value is set, or
-   *  cleared when it already is `value`. */
+  /** Choose `value` of `subject`'s `attribute`, or unset it with null, as the active value and,
+   *  with `target`, an annotation of `subject`, as that annotation's value in one undoable edit.
+   *  Choosing the value already held leaves it held. */
   chooseValue: (
     target: AnnotationRef | null,
     subject: string,
     attribute: string,
-    value: string,
+    value: string | null,
   ) => void;
   setColorBy: (colorBy: ColorBy) => void;
   setHelpOpen: (open: boolean) => void;
@@ -269,21 +279,17 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   setActiveSubject: (active_subject) => set((s) => ({ gui: { ...s.gui, active_subject } })),
   setCanvasShownImage: (canvasShownImage) => set({ canvasShownImage }),
   chooseValue: (target, subject, attribute, value) => {
-    const { canvas, activeValues, update } = get();
+    const { canvas, update } = get();
     const array = target && TOOL_ARRAY[target.shape];
     const shape = array && target ? canvas[array][target.index] : undefined;
-    const held = shape?.subject === subject ? shape.attributes : activeValues[subject];
-    const next = held?.[attribute] === value ? null : value;
-    if (array && target && shape?.subject === subject) {
-      update(array, target.index, {
-        ...shape,
-        attributes: withValue(shape.attributes, attribute, next),
-      });
+    const attributes = shape && valueChosen(shape.attributes, attribute, value);
+    if (array && target && shape?.subject === subject && attributes) {
+      update(array, target.index, { ...shape, attributes });
     }
     set((s) => ({
       activeValues: {
         ...s.activeValues,
-        [subject]: withValue(s.activeValues[subject] ?? {}, attribute, next),
+        [subject]: withValue(s.activeValues[subject] ?? {}, attribute, value),
       },
     }));
   },

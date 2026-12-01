@@ -7,7 +7,7 @@ import {
   setSubjectColorOverride,
   useSubjectColors,
 } from "@/lib/subjectColors";
-import { CASING, coloringAttribute, FOCUS_HALO, legendRows, type LegendRow } from "@/lib/symbology";
+import { CASING, firstAttribute, FOCUS_HALO, legendRows, type LegendRow } from "@/lib/symbology";
 import { useStore } from "@/store";
 import type { ColorBy } from "@/store/types";
 
@@ -45,7 +45,7 @@ export function AnnotateLegend({ reviewing }: { reviewing: boolean }) {
   const panelId = "annotate-legend-panel";
   const rows = legendRows(registry, reviewing, colorBy);
   const attributes = [
-    ...new Set(Object.keys(registry).map((name) => coloringAttribute(registry, name)?.name)),
+    ...new Set(Object.keys(registry).map((name) => firstAttribute(registry, name)?.name)),
   ].filter((name) => name !== undefined);
   const choices: { colorBy: ColorBy; text: string }[] = [
     { colorBy: "subject", text: "Subject" },

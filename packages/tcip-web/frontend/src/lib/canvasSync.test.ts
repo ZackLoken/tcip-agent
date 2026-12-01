@@ -605,6 +605,42 @@ describe("buildAnnotateShapes", () => {
       [UNSET_VALUE_COLOR, null],
     ]);
   });
+
+  it("mirrors a tool's unaccepted box holding the third value apart from the proposal yellow", () => {
+    const served = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
+    const [subject] = Object.keys(served);
+    const [[attribute, def]] = Object.entries(SERVED_ATTRIBUTES);
+    // The registry grown to a third value, as adding a value in the subject menu grows it.
+    const third = `${def.values.at(-1)} later`;
+    const registry = {
+      [subject]: {
+        ...served[subject],
+        attributes: { [attribute]: { ...def, values: [...def.values, third] } },
+      },
+    };
+    const [shape] = buildAnnotateShapes({
+      ...base,
+      registry,
+      mode: "box",
+      activeSubject: subject,
+      polygons: [],
+      boxes: [
+        {
+          x1: 0,
+          y1: 0,
+          x2: 5,
+          y2: 5,
+          subject,
+          attributes: { [attribute]: third },
+          iscrowd: false,
+          authorship: "tool",
+        },
+      ],
+    });
+    expect(shape.dash).toEqual(DOTTED_DASH);
+    // Proposals draw dotted in the proposal color; the palette's yellow sits beside it.
+    expect([MATCH_COLORS.proposal_only, SUBJECT_COLORS[2]]).not.toContain(shape.color);
+  });
 });
 
 describe("the shapes the server render is fed", () => {

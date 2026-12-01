@@ -51,7 +51,7 @@ function Section({ title, items }: { title: string; items: Shortcut[] }) {
       <table className="w-full text-[13px]">
         <tbody>
           {items.map((s) => (
-            <tr key={s.key}>
+            <tr key={`${s.key} ${s.desc}`}>
               <td className="font-mono text-tcip-warn pr-3 py-0.5 w-36">{s.key}</td>
               <td className="text-tcip-fg py-0.5">{s.desc}</td>
             </tr>

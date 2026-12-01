@@ -2602,7 +2602,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       expect(boxes().at(-1)?.attributes).toEqual({});
     });
 
-    it("takes a digit's value when focused, which becomes the active value, and loses it pressed again", async () => {
+    it("takes a digit's value when focused, which becomes the active value, keeps it pressed again, and loses it to 0", async () => {
       await mountValued();
       await dragOnCanvas(100, 100, 160, 220);
       pressHere("1");
@@ -2613,7 +2613,12 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       expect(useStore.getState().gui.active_subject).toBe(VALUED_SUBJECT);
 
       pressHere("1");
+      expect(boxes().at(-1)?.attributes).toEqual({ [ATTRIBUTE]: VALUES[0] });
+
+      pressHere("0");
       expect(boxes().at(-1)?.attributes).toEqual({});
+      expect(useStore.getState().activeValues[VALUED_SUBJECT]).toEqual({});
+      expect(useStore.getState().gui.active_subject).toBe(VALUED_SUBJECT);
     });
 
     it("takes a digit pressed after a toolbar control was clicked and then the canvas", async () => {
@@ -2664,6 +2669,51 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
 
       expect(boxes()).toHaveLength(at + 1);
       expect(boxes()[at]).toMatchObject({ x1: 130, y1: 140, x2: 330, y2: 340 });
+    });
+
+    describe("at 25 percent zoom, where 1 screen px is 4 image px", () => {
+      const px = (screen: number) => screen / 0.25;
+
+      async function mountZoomedOut() {
+        await mountValued();
+        act(() => useStore.getState().setView({ scale: 0.25, offset_x: 0, offset_y: 0 }));
+      }
+
+      it("draws a new box from a drag starting just outside the box just drawn", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 200);
+        const first = boxes().length - 1;
+        await dragOnCanvas(100 - px(5), 150, 100 - px(5) - px(10), 150 + px(10));
+        await dragOnCanvas(120, 150, 120, 150);
+        expect(focus()).toEqual({ kind: "box", index: first });
+        await dragOnCanvas(120, 100 - px(6), 120 + px(10), 100 - px(6) - px(10));
+
+        expect(boxes()).toHaveLength(first + 3);
+        expect(boxes()[first]).toMatchObject({ x1: 100, y1: 100, x2: 140, y2: 200 });
+      });
+
+      it("starts a new box at the center of a focused box 10 screen px a side, and focuses it by a click there", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 140);
+        const small = boxes().length - 1;
+        await dragOnCanvas(120, 120, 120 + px(10), 120 + px(10));
+        expect(boxes()).toHaveLength(small + 2);
+        expect(boxes()[small]).toMatchObject({ x1: 100, y1: 100, x2: 140, y2: 140 });
+
+        await dragOnCanvas(500, 500, 500, 500);
+        await dragOnCanvas(110, 110, 110, 110);
+        expect(focus()).toEqual({ kind: "box", index: small });
+      });
+
+      it("moves a focused box 10 screen px a side by a drag on its inner band", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 140);
+        const small = boxes().length - 1;
+        await dragOnCanvas(104, 120, 104 + px(10), 120 + px(10));
+
+        expect(boxes()).toHaveLength(small + 1);
+        expect(boxes()[small]).toMatchObject({ x1: 140, y1: 140, x2: 180, y2: 180 });
+      });
     });
 
     it("steps to a box with the review strip's item button and takes a digit's value there", async () => {
@@ -4471,6 +4521,52 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
 
     expect(useStore.getState().canvas.boxes).toHaveLength(1);
     expect(standing()).toEqual([PROPOSALS]);
+  });
+
+  describe("a refused gesture as the notifications area lists it", () => {
+    /** Mount over the first image beside the notifications area and refuse a gesture there. */
+    async function mountAndRefuse() {
+      useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
+      render(
+        <>
+          <AnnotateTab />
+          <NotificationsPane />
+        </>,
+      );
+      await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+      await flush();
+      await refuseGesture();
+    }
+
+    it("is listed as resolved once the next box is kept", async () => {
+      await mountAndRefuse();
+      expect(metaLine(areaEntrySaying(GESTURE))).not.toMatch(/resolved/);
+
+      await dragBox(100, 100, 60);
+
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, resolved$/);
+    });
+
+    it("is listed counted twice and no longer resolved once a gesture is refused after a box was kept", async () => {
+      await mountAndRefuse();
+      await dragBox(100, 100, 60);
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, resolved$/);
+
+      await refuseGesture();
+
+      expect(useStore.getState().canvas.boxes).toHaveLength(1);
+      expect(onCanvas()[0]).toHaveTextContent(GESTURE);
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, 2 times$/);
+    });
+
+    it("is listed saying nothing of being resolved once the image changes", async () => {
+      await mountAndRefuse();
+
+      await stepTo(1, 2);
+
+      expect(onCanvas()).toHaveLength(0);
+      expect(metaLine(areaEntrySaying(GESTURE))).not.toMatch(/resolved/);
+    });
   });
 
   describe("a refused gesture leaves the canvas, and stays listed, when a gesture is kept", () => {

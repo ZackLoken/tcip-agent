@@ -126,6 +126,17 @@ describe("an annotation colored by its attribute value", () => {
     );
   });
 
+  it("names a focused annotation's subject, its authorship and its value as separate facts", () => {
+    const held = { ...shape({ [ATTRIBUTE]: VALUES[1] }), authorship: "tool_accepted" as const };
+    expect(annotationSymbol(held, { ...args, match: null, focused: true }).label).toBe(
+      `${SERVED_SUBJECT}, accepted tool, ${VALUES[1]}`,
+    );
+    expect(
+      annotationSymbol(shape({ [ATTRIBUTE]: VALUES[1] }), { ...args, match: null, focused: true })
+        .label,
+    ).toBe(`${SERVED_SUBJECT}, ${VALUES[1]}`);
+  });
+
   it("wins over the match color, and gives way to it colored by subject", () => {
     const held = shape({ [ATTRIBUTE]: VALUES[1] });
     expect(annotationSymbol(held, { ...args, match: "matched" }).color).toBe(SUBJECT_COLORS[1]);
@@ -133,6 +144,51 @@ describe("an annotation colored by its attribute value", () => {
       color: MATCH_COLORS.matched,
       label: VALUES[1],
     });
+  });
+});
+
+/** The served registry with its attribute grown to `count` values, as adding values in the subject
+ *  menu grows it. */
+function grown(count: number) {
+  const def = SERVED[SERVED_SUBJECT];
+  const values = [
+    ...VALUES,
+    ...Array.from({ length: count - VALUES.length }, (_, i) => `value ${i + VALUES.length + 1}`),
+  ];
+  const attributes = {
+    ...def.attributes,
+    [ATTRIBUTE]: { ...SERVED_ATTRIBUTES[ATTRIBUTE], values },
+  };
+  return { registry: { [SERVED_SUBJECT]: { ...def, attributes } }, values };
+}
+
+/** The subject palette's entries beside a match color, which a person could take for it: the
+ *  yellow beside Proposed, the magenta beside Labeled, the lime beside Matched. */
+const BESIDE_A_MATCH = [SUBJECT_COLORS[2], SUBJECT_COLORS[3], SUBJECT_COLORS[5]];
+
+describe("value colors stay apart from the match colors", () => {
+  it("draws no value in a match color or in the palette entry beside one", () => {
+    const { registry, values } = grown(SUBJECT_COLORS.length);
+    const drawn = values.map(
+      (value) =>
+        annotationSymbol(
+          { subject: SERVED_SUBJECT, attributes: { [ATTRIBUTE]: value } },
+          { match: null, registry, colorBy: "attribute", focused: false },
+        ).color,
+    );
+    for (const color of drawn) {
+      expect(Object.values(MATCH_COLORS)).not.toContain(color);
+      expect(BESIDE_A_MATCH).not.toContain(color);
+    }
+  });
+
+  it("lists no two legend rows in one color, nor beside a match color, with staged sets drawn", () => {
+    const { registry } = grown(3);
+    const rows = legendRows(registry, true, "attribute").filter((r) => r.color !== "currentColor");
+    const colors = rows.map((r) => r.color);
+    expect(new Set(colors).size).toBe(colors.length);
+    const valueRows = rows.filter((r) => r.text.startsWith(`${ATTRIBUTE}:`));
+    for (const row of valueRows) expect(BESIDE_A_MATCH).not.toContain(row.color);
   });
 });
 

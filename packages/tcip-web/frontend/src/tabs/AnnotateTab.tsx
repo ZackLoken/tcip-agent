@@ -88,7 +88,7 @@ import {
 import { postHeldContributions } from "@/lib/sessionLifecycle";
 import { useSubjectColors } from "@/lib/subjectColors";
 import {
-  coloringAttribute,
+  firstAttribute,
   dashAt,
   DRAFT_DASH,
   draftColor,
@@ -1152,15 +1152,15 @@ export function AnnotateTab() {
     if (names[idx]) setActiveSubject(names[idx]);
   }
 
-  // The active subject's first attribute, whose values the digits choose; none while the subject
-  // declares no attribute, and the digits then choose a subject.
-  const valueAttribute = activeSubject ? coloringAttribute(registry, activeSubject) : null;
+  // The attribute the digits choose a value of; with none, the digits choose a subject.
+  const valueAttribute = activeSubject ? firstAttribute(registry, activeSubject) : null;
 
-  /** Choose the `idx`th (0-based) value of the active subject's first attribute for the focused
-   *  annotation of that subject, else as the value new boxes take. */
-  function chooseValueByIndex(idx: number) {
-    const value = valueAttribute?.values[idx];
-    if (!activeSubject || !valueAttribute || value === undefined) return;
+  /** Choose for the focused annotation of the active subject, else as the value new boxes take,
+   *  the value digit `digit` names of the subject's first attribute: 0 unset, N its Nth value. */
+  function chooseValueByDigit(digit: number) {
+    if (!activeSubject || !valueAttribute) return;
+    const value = digit === 0 ? null : valueAttribute.values[digit - 1];
+    if (value === undefined) return;
     chooseValue(valueTarget(focused, activeSubject), activeSubject, valueAttribute.name, value);
   }
 
@@ -1272,15 +1272,10 @@ export function AnnotateTab() {
       action: () => commitPolygonAndTrack(),
       when: () => mode === "polygon" && canvas.currentPolygon.length >= 3,
     },
-    ...Array.from(K.value.keys, (key, i) => ({
+    ...Array.from(K.digit.keys, (key) => ({
       keys: key,
-      action: () => chooseValueByIndex(i),
-      when: () => valueAttribute !== null,
-    })),
-    ...Array.from(K.subject.keys, (key, i) => ({
-      keys: key,
-      action: () => selectSubjectByIndex(i),
-      when: () => valueAttribute === null,
+      action: () =>
+        valueAttribute ? chooseValueByDigit(Number(key)) : selectSubjectByIndex(Number(key)),
     })),
   ]);
 

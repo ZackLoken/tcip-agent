@@ -102,7 +102,7 @@ describe("AttributePanel presence", () => {
 });
 
 describe("AttributePanel image ratings", () => {
-  it("sets a rating's value by its button and clears it by the same button", () => {
+  it("sets a rating's value by its button, keeps it pressed again, and clears it by unset", () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED));
     render(<AttributePanel />);
     fireEvent.click(screen.getByRole("button", { name: "Add rating" }));
@@ -115,6 +115,13 @@ describe("AttributePanel image ratings", () => {
     expect(screen.getByRole("button", { name: value })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByRole("button", { name: value }));
+    expect(useStore.getState().canvas.imageAnnotations.at(-1)?.attributes).toEqual({
+      [DECLARED]: DECLARED_VALUES[1],
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `unset, ${DECLARED} of the ${SUBJECT} rating` }),
+    );
     expect(useStore.getState().canvas.imageAnnotations.at(-1)?.attributes).toEqual({});
   });
 });

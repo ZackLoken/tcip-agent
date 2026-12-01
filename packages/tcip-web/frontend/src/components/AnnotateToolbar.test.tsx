@@ -598,12 +598,18 @@ describe("AnnotateToolbar attribute value row", () => {
     });
   });
 
-  it("shows the active subject's values, each with its digit, none pressed until one is chosen", () => {
+  /** The row's control that clears a value, chosen with 0. */
+  const unsetButton = () => screen.getByRole("button", { name: /^0 unset,/ });
+
+  it("shows 0 unset then the active subject's values, each with its digit, unset pressed until a value is chosen", () => {
     renderToolbar();
     const row = screen.getByRole("group", { name: DECLARED });
     expect(Array.from(row.querySelectorAll("button"), (b) => b.getAttribute("aria-label"))).toEqual(
-      VALUES.map((v, i) => `${i + 1} ${v}, ${DECLARED} new boxes take`),
+      ["0 unset", ...VALUES.map((v, i) => `${i + 1} ${v}`)].map(
+        (text) => `${text}, ${DECLARED} new boxes take`,
+      ),
     );
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
     VALUES.forEach((_, i) => expect(valueButton(i)).toHaveAttribute("aria-pressed", "false"));
   });
 
@@ -613,13 +619,31 @@ describe("AnnotateToolbar attribute value row", () => {
     expect(screen.queryByRole("group", { name: DECLARED })).toBeNull();
   });
 
-  it("with nothing focused, chooses the active value, and clears it pressed again", () => {
+  it("with nothing focused, chooses the active value, keeps it pressed again, and clears it by 0 unset", () => {
     renderToolbar();
     fireEvent.click(valueButton(1));
     expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
     expect(valueButton(1)).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(valueButton(1));
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the focused box's value when it is pressed again, and clears it by 0 unset", () => {
+    const focused = focusedNewBox();
+    renderToolbar(NO_BAND_CHOICE, { focused });
+    fireEvent.click(valueButton(0));
+    fireEvent.click(valueButton(0));
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
+      [DECLARED]: VALUES[0],
+    });
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({});
     expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
   });
 

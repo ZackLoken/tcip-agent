@@ -31,6 +31,7 @@ import { currentImage } from "@/lib/paths";
 import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import type { ReviewItem } from "@/lib/reviewItems";
 import { useSubjectColors } from "@/lib/subjectColors";
+import { firstAttribute } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage, labelsRefusal } from "@/store/slices/canvas";
 import { selectProjectRoot, valueTarget } from "@/store/slices/gui";
@@ -250,6 +251,7 @@ export function AnnotateToolbar({
   const valueAttributes = Object.entries(
     (activeSubject && registry[activeSubject]?.attributes) || {},
   );
+  const digitAttribute = activeSubject ? firstAttribute(registry, activeSubject)?.name : undefined;
   const target = activeSubject ? valueTarget(focused, activeSubject) : null;
   const targetShape =
     target &&
@@ -401,13 +403,13 @@ export function AnnotateToolbar({
 
         {activeSubject && valueAttributes.length > 0 && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {valueAttributes.map(([name, def], i) => (
+            {valueAttributes.map(([name, def]) => (
               <ValueButtons
                 key={name}
                 attribute={name}
                 values={def.values}
                 chosen={target ? targetShape?.attributes[name] : activeValues?.[name]}
-                digits={i === 0}
+                digits={name === digitAttribute}
                 actsOn={target ? `${name} of the selected shape` : `${name} new boxes take`}
                 onChoose={(value) => chooseValue(target, activeSubject, name, value)}
               />

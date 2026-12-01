@@ -8,11 +8,12 @@ import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
 import { valueColor } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage } from "@/store/slices/canvas";
-import { withValue } from "@/store/slices/gui";
+import { valueChosen } from "@/store/slices/gui";
 
-/** One attribute's values as a row of buttons, each in its value's color and, with `digits`, led
- *  by the digit key that chooses it (the first nine); the `chosen` one is pressed. Each button's
- *  accessible name begins with its visible text and names `actsOn`. */
+/** One attribute's choices as a row of buttons: "unset" first, then each value in its color; with
+ *  `digits` each is led by the digit key that chooses it (0 for unset, then the first nine
+ *  values). The `chosen` one is pressed, unset while none is. Each button's accessible name begins
+ *  with its visible text and names `actsOn`; a click answers the value, null for unset. */
 export function ValueButtons({
   attribute,
   values,
@@ -26,24 +27,26 @@ export function ValueButtons({
   chosen: string | undefined;
   digits: boolean;
   actsOn: string;
-  onChoose: (value: string) => void;
+  onChoose: (value: string | null) => void;
 }) {
+  const choices = [null, ...values];
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={attribute}>
       <span className="truncate text-tcip-muted" title={attribute}>
         {attribute}
       </span>
       <div className="inline-flex flex-wrap gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
-        {values.map((value, i) => {
-          const text = digits && i < 9 ? `${i + 1} ${value}` : value;
-          const pressed = chosen === value;
+        {choices.map((value, i) => {
+          const word = value ?? "unset";
+          const digit = digits && i < 10 ? i : null;
+          const pressed = (chosen ?? null) === value;
           return (
             <button
-              key={value}
+              key={word}
               type="button"
               aria-pressed={pressed}
-              aria-label={`${text}, ${actsOn}`}
-              title={pressed ? `${value}: press again to clear` : value}
+              aria-label={`${digit === null ? word : `${digit} ${word}`}, ${actsOn}`}
+              title={value === null ? `No ${attribute} value` : value}
               onClick={() => onChoose(value)}
               className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold ${
                 pressed ? "bg-tcip-accent text-white" : "text-tcip-muted hover:text-tcip-fg"
@@ -51,11 +54,11 @@ export function ValueButtons({
             >
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-xs border border-black/40"
-                style={{ background: valueColor(values, value) }}
+                style={{ background: valueColor(values, value ?? undefined) }}
                 aria-hidden
               />
-              {digits && i < 9 && <span className="font-mono opacity-80">{i + 1}</span>}
-              {value}
+              {digit !== null && <span className="font-mono opacity-80">{digit}</span>}
+              {word}
             </button>
           );
         })}
@@ -294,16 +297,10 @@ export function AttributePanel() {
                   chosen={a.attributes[name]}
                   digits={false}
                   actsOn={`${name} of the ${a.subject} rating`}
-                  onChoose={(value) =>
-                    update("imageAnnotations", i, {
-                      ...a,
-                      attributes: withValue(
-                        a.attributes,
-                        name,
-                        a.attributes[name] === value ? null : value,
-                      ),
-                    })
-                  }
+                  onChoose={(value) => {
+                    const attributes = valueChosen(a.attributes, name, value);
+                    if (attributes) update("imageAnnotations", i, { ...a, attributes });
+                  }}
                 />
               </div>
             ))}
