@@ -219,8 +219,8 @@ export function TopBar({ notifications }: { notifications: ReactNode }) {
   const activeTab = useStore((s) => s.gui.active_tab);
   const setActiveTab = useStore((s) => s.setActiveTab);
   const terminalOpen = useStore((s) => paneState(s.dockModel, TERMINAL) === "open");
-  // A switch of harness while the terminal is not shown waits for the agent's hand-off; the
-  // terminal starts the chosen harness once it is attached again.
+  // A switch of harness while the terminal is not shown waits for the agent's hand-off, which its
+  // socket hears while the pane is open or minimized and once a closed pane is opened again.
   const handingOff = useStore((s) => s.terminalPhase === "handing-off") && !terminalOpen;
 
   const tabRefs = useRef<Partial<Record<TabName, HTMLButtonElement>>>({});
@@ -293,7 +293,7 @@ export function TopBar({ notifications }: { notifications: ReactNode }) {
             aria-label="Toggle agent terminal"
             title={
               handingOff
-                ? "The agent is writing its hand-off; open the terminal to start the chosen harness once it is recorded"
+                ? "The agent is writing its hand-off; the chosen harness starts once it is recorded while the terminal is open or minimized"
                 : AGENT_NAME
             }
             className={`flex items-center gap-1.5 px-2.5 h-7 rounded text-[13px] font-medium transition-colors ${
