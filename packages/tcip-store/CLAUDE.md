@@ -19,7 +19,7 @@ src/tcip_store/
   store.py             # the module functions over the one backend a process binds
   sqlite_backend.py    # the database: <root>/.tcip/store.db, WAL at full synchronous and never
                         #   checkpointed at a close, one connection per process, thread and
-                        #   root; the transaction handle Txn
+                        #   root; the roots it held and marked lost; the transaction handle Txn
   file_backend.py      # a file written atomically by path under its lock, and the lock a root's
                         #   database is created under
 ```

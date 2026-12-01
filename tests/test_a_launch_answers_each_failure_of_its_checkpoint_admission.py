@@ -4,8 +4,9 @@ The inference launch and the review-queue launch admit a checkpoint through the 
 read (``registered_bytes``). A checkpoint path that is a directory, or that lies beneath a regular
 file, answers 404 with that read's sentence; a run record that will not read answers 400 with the
 refused read's sentence; a registry index that will not decode answers 409 as an unreadable
-registry with the store's sentence; and a checkpoint the process may not read answers 400 with the
-refused read's sentence, naming the checkpoint and its path.
+registry with the store's sentence; a registry in a store the backend lost answers 503 with that
+refusal's sentence; and a checkpoint the process may not read answers 400 with the refused read's
+sentence, naming the checkpoint and its path.
 """
 
 from __future__ import annotations
@@ -14,12 +15,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests._record_damage_fixtures import made_undecodable
+import tcip_store as ts
+from tcip_store.file_backend import database_file
+from tests._record_damage_fixtures import (
+    assert_lost,
+    made_undecodable,
+    remove_databases_under,
+)
 from tests._verified_checkpoint_fixtures import (
     produced_checkpoint,
     read_denied,
     register_checkpoint,
 )
+from tests._web_fixtures import new_project
 from tests.test_review_priority_queue import QUEUE, select
 from tests.test_web_inference_launch_root import (
     DATE,
@@ -162,6 +170,35 @@ def test_a_registry_index_that_will_not_decode_answers_409_as_an_unreadable_regi
 
     assert answer.status_code == 409, answer.text
     assert answer.json()["detail"] == f"registry unreadable: {undecoded}"
+    assert jobs() == before
+
+
+def test_a_registry_in_a_store_this_backend_lost_answers_503_with_the_sentence(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The queue launch over a project whose databases are gone answers 503, starting no job.
+
+    The backend bound for the test makes, opens and registers in the project, so it holds the
+    project's store; once its connections are closed every database under the project is removed
+    with no release, and the admission's registry read is refused as a lost store, which reaches
+    the app's own answer.
+    """
+    backend = ts.bind()
+    project = new_project(tmp_path)
+    opened = client.post(
+        "/api/projects/open", json={"id": project.id, "user": "breeder"}
+    )
+    assert opened.status_code == 200, opened.text
+    launch, jobs = _door("queue", client, tmp_path)
+    checkpoint = _registered(tmp_path)
+    before = jobs()
+    backend.close()
+    remove_databases_under(tmp_path)
+
+    answer = launch(checkpoint)
+
+    assert answer.status_code == 503, answer.text
+    assert_lost(answer.json()["detail"], database_file(str(tmp_path)))
     assert jobs() == before
 
 
