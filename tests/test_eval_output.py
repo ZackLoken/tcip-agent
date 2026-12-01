@@ -189,21 +189,19 @@ def test_evaluate_refuses_an_uncomposed_model_naming_the_key(
     """``evaluate`` raises for a model answering bare decode keys, naming the key it reads."""
     import re
 
+    from tcip_mcp.pipelines.model_build import ContractDims
     from tcip_mcp.pipelines.model_contract import synth_batch
     from tcip_mcp.pipelines.schemas import ModelDims
     from tcip_mcp.pipelines.training.evaluation import evaluate
     from tests.bespoke_models import uncomposed
 
     device = torch.device("cpu")
-    counted = {} if task == "regression" else {"num_classes": CLASSES}
-    batch = synth_batch(
-        task, {"in_chans": 3, "img_size": FRAME, **counted}, device
-    )
-    dims = (
-        ModelDims(in_chans=3, num_ranks=CLASSES)
-        if task == "ordinal"
-        else ModelDims(in_chans=3, **counted)
-    )
+    smoked = ContractDims(in_chans=3, img_size=FRAME)
+    dims = ModelDims(in_chans=3)
+    if task != "regression":
+        smoked["num_classes"] = CLASSES
+        dims["num_ranks" if task == "ordinal" else "num_classes"] = CLASSES
+    batch = synth_batch(task, smoked, device)
     with pytest.raises(
         ValueError, match=re.escape(repr(prediction_key(task)))
     ):
