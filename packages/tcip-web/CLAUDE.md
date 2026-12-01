@@ -233,7 +233,7 @@ its colors and fonts the tokens in `frontend/src/index.css` and its logos in
   running job, an editing mode) and leaves with it. A command that cannot run now is shown disabled,
   and its reason is reachable from the keyboard as well as on hover.
 - A supporting pane can be closed and reopened from a command, minimized to a strip on its edge
-  from which it opens over the work area, tabbed with another pane, and docked or floated. The
+  from which it opens beside the work area, tabbed with another pane, and docked or floated. The
   arrangement a person makes is kept in their browser, one command restores the default, and a
   restored arrangement never leaves a pane off the screen. Hiding a pane, resetting the arrangement
   and discarding work are three actions, and none performs another: hiding or moving the agent's
