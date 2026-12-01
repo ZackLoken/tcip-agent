@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Panel, PanelEnvelope } from "@/api/types.generated";
+// Imported at collection, as App.test.tsx imports the app, so the first transform of every module
+// it reaches is held by no hook's or test's timeout; each test then imports a fresh copy.
+import "@/App";
 import { LABEL_ANSWERS } from "@/test/labels";
 import { openedAs, PICKER, PROJECT_FIXTURES } from "@/test/projectRecords";
 import { SUBJECT_SELECT_ANSWER } from "@/test/store";
@@ -118,11 +121,6 @@ const WINDOW_RECT = {
   right: 1280,
   bottom: 800,
 };
-
-// The app's first import transforms every module it reaches, which no test's own time should hold.
-beforeAll(async () => {
-  await import("@/App");
-});
 
 beforeEach(() => {
   // jsdom lays nothing out, and the docking layout renders a pane only once its container measures.
