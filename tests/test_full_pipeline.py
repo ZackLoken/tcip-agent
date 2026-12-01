@@ -14,6 +14,7 @@ from tests._chain_fixtures import BESPOKE_CLASSIFIER, FRAME_STATISTICS
 
 torch = pytest.importorskip("torch")
 
+from tcip_mcp.pipelines.eval_output import prediction  # noqa: E402
 from tcip_mcp.pipelines.model_build import CONFIG_KEY, STATE_DICT_KEY  # noqa: E402
 
 torchvision = pytest.importorskip("torchvision")
@@ -82,9 +83,7 @@ class TestFullClassificationPipeline:
         with torch.no_grad():
             out = model(dummy)
         assert isinstance(out, dict)
-        # Should have head0 predictions
-        pred_keys = [k for k in out if k.startswith("head0")]
-        assert len(pred_keys) > 0
+        assert prediction(out, "classification").shape == (2,)
 
         # --- Step 3: Build dataset ---
         images_dir, csv_path = tiny_classification_data

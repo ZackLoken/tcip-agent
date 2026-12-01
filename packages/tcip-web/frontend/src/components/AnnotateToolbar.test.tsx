@@ -15,6 +15,7 @@ import { resultsApi } from "@/api/inference";
 import { subjectsApi } from "@/api/subjects";
 import type { ImageBands, ScorerEntry } from "@/api/types.generated";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
+import { HelpOverlay } from "@/components/HelpOverlay";
 import { useBandSelection } from "@/hooks/useBandSelection";
 import { NO_BAND_CHOICE, type BandChoice } from "@/lib/bandSelection";
 import { adoptLoad, refusedRegistryKey, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
@@ -24,7 +25,14 @@ import type { AnnotateView, SubjectState } from "@/store/types";
 import { ANNOTATE_ANSWERS, loadOf, registryOf, SECOND_SUBJECT } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
 import { REGISTERED_MODELS } from "@/test/deliveryRecords";
-import { LABEL_ANSWERS, SERVED_ATTRIBUTES, storedOf, tokenOf, UNSTORED } from "@/test/labels";
+import {
+  BARE_REGISTRY,
+  LABEL_ANSWERS,
+  SERVED_ATTRIBUTES,
+  storedOf,
+  tokenOf,
+  UNSTORED,
+} from "@/test/labels";
 import { QUEUE_ANSWERS } from "@/test/queue";
 import { thrown } from "@/test/refusals";
 import { openTestProject, RAW_SELECTION, SELECTED_SUBJECT, selected } from "@/test/store";
@@ -543,30 +551,122 @@ describe("AnnotateToolbar subject menu attributes", () => {
     expect(screen.getByRole("button", { name: "Add attribute" })).toBeInTheDocument();
   });
 
-  it("edits the focused box's attributes inside the menu", () => {
-    const [[declared, { values }]] = Object.entries(SERVED_ATTRIBUTES);
+  it("holds no per-shape value select inside the menu", () => {
+    const [declared] = Object.keys(SERVED_ATTRIBUTES);
     openOnLoadedPhotograph();
     act(() => {
       useStore.getState().setRegistry(SERVED, UNSTORED);
       useStore.getState().setActiveSubject(SERVED_NAME);
-      useStore
-        .getState()
-        .add("boxes", { x1: 0, y1: 0, x2: 5, y2: 5, subject: SERVED_NAME, attributes: {} });
     });
-    const { canvas } = useStore.getState();
-    const [focused] = reviewItems({
-      canvas,
-      proposals: [],
-      matches: NO_MATCHES,
-      reviewing: false,
-      flags: canvas.flags,
-    });
-    renderToolbar(NO_BAND_CHOICE, { focused });
+    renderToolbar(NO_BAND_CHOICE, { focused: focusedNewBox() });
     fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    fireEvent.change(screen.getByRole("combobox", { name: declared }), {
-      target: { value: values[0] },
+    expect(screen.queryByRole("combobox", { name: declared })).toBeNull();
+  });
+});
+
+/** Put a box of the served subject holding no value on the canvas, and answer it as the focused
+ *  item. */
+function focusedNewBox(): ReviewItem {
+  act(() =>
+    useStore
+      .getState()
+      .add("boxes", { x1: 0, y1: 0, x2: 5, y2: 5, subject: SERVED_NAME, attributes: {} }),
+  );
+  const { canvas } = useStore.getState();
+  const item = reviewItems({
+    canvas,
+    proposals: [],
+    matches: NO_MATCHES,
+    reviewing: false,
+    flags: canvas.flags,
+  }).at(-1);
+  if (!item) throw new Error("the canvas holds no item");
+  return item;
+}
+
+describe("AnnotateToolbar attribute value row", () => {
+  const [[DECLARED, { values: VALUES }]] = Object.entries(SERVED_ATTRIBUTES);
+  /** The row's button for the `i`th value, by the digit it is chosen with. */
+  const valueButton = (i: number) =>
+    screen.getByRole("button", { name: new RegExp(`^${i + 1} ${VALUES[i]},`) });
+
+  beforeEach(() => {
+    openOnLoadedPhotograph();
+    act(() => {
+      useStore.getState().setRegistry(SERVED, UNSTORED);
+      useStore.getState().setActiveSubject(SERVED_NAME);
     });
-    expect(useStore.getState().canvas.boxes[0].attributes).toEqual({ [declared]: values[0] });
+  });
+
+  /** The row's control that clears a value, chosen with 0. */
+  const unsetButton = () => screen.getByRole("button", { name: /^0 unset,/ });
+
+  it("shows 0 unset then the active subject's values, each with its digit, unset pressed until a value is chosen", () => {
+    renderToolbar();
+    const row = screen.getByRole("group", { name: DECLARED });
+    expect(Array.from(row.querySelectorAll("button"), (b) => b.getAttribute("aria-label"))).toEqual(
+      ["0 unset", ...VALUES.map((v, i) => `${i + 1} ${v}`)].map(
+        (text) => `${text}, ${DECLARED} new boxes take`,
+      ),
+    );
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
+    VALUES.forEach((_, i) => expect(valueButton(i)).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("is absent on a subject that declares no attribute", () => {
+    act(() => useStore.getState().setRegistry(BARE_REGISTRY, UNSTORED));
+    renderToolbar();
+    expect(screen.queryByRole("group", { name: DECLARED })).toBeNull();
+  });
+
+  it("with nothing focused, chooses the active value, keeps it pressed again, and clears it by 0 unset", () => {
+    renderToolbar();
+    fireEvent.click(valueButton(1));
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
+    expect(valueButton(1)).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(valueButton(1));
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the focused box's value when it is pressed again, and clears it by 0 unset", () => {
+    const focused = focusedNewBox();
+    renderToolbar(NO_BAND_CHOICE, { focused });
+    fireEvent.click(valueButton(0));
+    fireEvent.click(valueButton(0));
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
+      [DECLARED]: VALUES[0],
+    });
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({});
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
+  });
+
+  it("sets the focused box's value with one click, which becomes the active value", () => {
+    const focused = focusedNewBox();
+    renderToolbar(NO_BAND_CHOICE, { focused });
+    fireEvent.click(valueButton(0));
+
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
+      [DECLARED]: VALUES[0],
+    });
+    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[0] });
+    expect(valueButton(0)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens help from its Help button", () => {
+    render(<HelpOverlay activeTab="annotate" />);
+    renderToolbar();
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    expect(useStore.getState().helpOpen).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Shortcuts" })).toHaveTextContent(
+      "Draw a box (box mode)",
+    );
   });
 });
 

@@ -3,7 +3,9 @@
 * ``check_model_contract(model, task, *, device)``: a behavioral smoke on ``device``: a
 train-mode forward yields a finite loss with a gradient, and an eval-mode forward yields the
 documented shape for the task (``list[dict]`` per image for detection/instance_seg, kept to the
-two operating-point knobs set on the model, a ``dict`` of tensors otherwise).
+two operating-point knobs set on the model; for a task ``eval_output.PREDICTION_KEY`` declares, a
+``dict`` holding head 0's prediction tensor under ``eval_output.prediction_key``; a ``dict``
+carrying a tensor otherwise).
 * ``overfit_check(model, task, *, seed, deterministic, device, optimizer)``: a few steps of the
 config's ``optimizer`` on one fixed tiny batch, seeded, on ``device``, must drive the loss down.
 """
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, Unpack, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, prediction
 from tcip_mcp.pipelines.model_build import ContractDims
 from tcip_store.values import finite_or_none
 
@@ -206,12 +209,13 @@ def synth_batch(task: str, dims: ContractDims, device: torch.device) -> Batch:
             target["masks"] = mask
         return collate([(img, target)])
 
+    key = PREDICTION_KEY[task]
     if task == "regression":
         return collate(
             [
                 (
                     torch.rand(in_chans, height, width, device=device),
-                    {"values": torch.rand((), device=device)},
+                    {key: torch.rand((), device=device)},
                 )
                 for _ in range(2)
             ]
@@ -220,27 +224,18 @@ def synth_batch(task: str, dims: ContractDims, device: torch.device) -> Batch:
     assert num_classes is not None, (
         "a counted task reaches here with its own count"
     )
-    items = []
-    for _ in range(2):
-        img = torch.rand(in_chans, height, width, device=device)
-        if task == "ordinal":
-            # A 0-dim tensor, not a python scalar: the stacking collate rebuilds a scalar on the
-            # cpu.
-            target = {
-                "ranks": torch.randint(0, num_classes, (), device=device)
-            }
-        elif task == "semantic_seg":
-            target = {
-                "masks": torch.randint(
-                    0, num_classes, (height, width), device=device
-                )
-            }
-        else:
-            target = {
-                "labels": torch.randint(0, num_classes, (), device=device)
-            }
-        items.append((img, target))
-    return collate(items)
+    # A 0-dim class or rank id, not a python scalar: the stacking collate rebuilds a scalar on
+    # the cpu.
+    shape = (height, width) if task == "semantic_seg" else ()
+    return collate(
+        [
+            (
+                torch.rand(in_chans, height, width, device=device),
+                {key: torch.randint(0, num_classes, shape, device=device)},
+            )
+            for _ in range(2)
+        ]
+    )
 
 
 class ContractBatch(NamedTuple):
@@ -460,7 +455,10 @@ def check_model_contract(
     required where no batch can be synthesized (:func:`no_batch_reason`).
 
     The train pass's loss is the trainer's own (``generic_trainer.batch_loss``). A detection or
-    instance-segmentation model's eval pass is :func:`_detection_eval`'s.
+    instance-segmentation model's eval pass is :func:`_detection_eval`'s. Any other model's eval
+    output is a dict: for a task ``eval_output.PREDICTION_KEY`` declares, one holding head 0's
+    prediction tensor (``eval_output.prediction``, whose refusal is the issue); otherwise one
+    carrying a tensor.
     """
     import torch
 
@@ -548,10 +546,13 @@ def check_model_contract(
                 issues.append(
                     f"non-detection eval output is not a dict (got {type(out).__name__})"
                 )
+            elif task in PREDICTION_KEY:
+                try:
+                    prediction(out, task)
+                except ValueError as exc:
+                    issues.append(str(exc))
             elif not any(_contains_tensor(v) for v in out.values()):
-                # Which keys a task uses is the agent's to choose, so none are named here. But a
-                # dict carrying no tensor, anywhere in a value's own list/tuple/dict nesting, not
-                # only at the top level, is not a prediction, and no scorer can consume it.
+                # A dict carrying no tensor, anywhere in a value's own nesting, is no prediction.
                 issues.append(
                     f"non-detection eval output carries no tensor value (keys: {sorted(out)}); "
                     "nothing downstream can read a measurement from it"

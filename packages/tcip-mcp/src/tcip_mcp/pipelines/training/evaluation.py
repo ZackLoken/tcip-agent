@@ -1541,8 +1541,13 @@ def evaluate(
     (:func:`attribute_pairs`, under the governing criterion at ``conf_threshold``). ``trait`` is
     the trait's confirmed entry whose criterion governs the count; ``None``, the IoU convention at
     ``iou_threshold`` governs.
+
+    A model of a task ``eval_output.PREDICTION_KEY`` declares is scored on head 0's prediction
+    (``eval_output.prediction``, whose ``ValueError`` propagates) against the target under the
+    task's key; any other task reports its loss alone.
     """
     from tcip_mcp.pipelines.derivations import detection_cap
+    from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, prediction
     from tcip_mcp.pipelines.model_contract import DETECTOR_TASKS
     from tcip_mcp.pipelines.operating_point import governed_forward
 
@@ -1556,8 +1561,8 @@ def evaluate(
     total_loss = 0.0
     n_loss = 0
     per_image: list[EvaluationRecord] = []
-    cls_p, cls_g, ord_p, ord_g, reg_p, reg_g = [], [], [], [], [], []
-    seg_p, seg_g = [], []
+    predicted: list[torch.Tensor] = []
+    truth: list[torch.Tensor] = []
 
     for batch in loader:
         if is_detection:
@@ -1631,18 +1636,11 @@ def evaluate(
             # Prediction pass.
             model.eval()
             out = model(images)
-            if task == "classification" and "head0_labels" in out:
-                cls_p.append(out["head0_labels"].detach().cpu())
-                cls_g.append(targets["labels"].detach().cpu())
-            elif task == "ordinal" and "head0_ranks" in out:
-                ord_p.append(out["head0_ranks"].detach().cpu())
-                ord_g.append(targets["ranks"].detach().cpu())
-            elif task == "regression" and "head0_values" in out:
-                reg_p.append(out["head0_values"].detach().cpu())
-                reg_g.append(targets["values"].detach().cpu())
-            elif task == "semantic_seg" and "head0_masks" in out:
-                pm = out["head0_masks"].detach().cpu()
-                gm = targets["masks"].detach().cpu()
+            if task not in PREDICTION_KEY:
+                continue
+            pm = prediction(out, task).detach().cpu()
+            gm = targets[PREDICTION_KEY[task]].detach().cpu()
+            if task == "semantic_seg":
                 # decode() argmaxes feature-resolution logits; upsample the label map (nearest)
                 # to the GT frame so metrics compare per-pixel at the annotation resolution.
                 if pm.shape[-2:] != gm.shape[-2:]:
@@ -1655,8 +1653,9 @@ def evaluate(
                         .squeeze(1)
                         .long()
                     )
-                seg_p.append(pm.reshape(-1))
-                seg_g.append(gm.reshape(-1))
+                pm, gm = pm.reshape(-1), gm.reshape(-1)
+            predicted.append(pm)
+            truth.append(gm)
 
     model.eval()
     loss = total_loss / max(n_loss, 1)
@@ -1706,35 +1705,16 @@ def evaluate(
                     ),
                 }
             result["attribute_agreement"] = agreement
-    elif task == "classification" and cls_p:
-        result.update(
-            _reported_metrics(
-                classification_metrics(
-                    torch.cat(cls_p), torch.cat(cls_g), dims["num_classes"]
-                )
-            )
-        )
-    elif task == "ordinal" and ord_p:
-        result.update(
-            _reported_metrics(
-                ordinal_metrics(
-                    torch.cat(ord_p), torch.cat(ord_g), dims["num_ranks"]
-                )
-            )
-        )
-    elif task == "regression" and reg_p:
-        result.update(
-            _reported_metrics(
-                regression_metrics(torch.cat(reg_p), torch.cat(reg_g))
-            )
-        )
-    elif task == "semantic_seg" and seg_p:
-        result.update(
-            _reported_metrics(
-                semantic_seg_metrics(
-                    torch.cat(seg_p), torch.cat(seg_g), dims["num_classes"]
-                )
-            )
-        )
+    elif predicted:
+        p, g = torch.cat(predicted), torch.cat(truth)
+        if task == "classification":
+            m = classification_metrics(p, g, dims["num_classes"])
+        elif task == "ordinal":
+            m = ordinal_metrics(p, g, dims["num_ranks"])
+        elif task == "regression":
+            m = regression_metrics(p, g)
+        else:
+            m = semantic_seg_metrics(p, g, dims["num_classes"])
+        result.update(_reported_metrics(m))
 
     return result

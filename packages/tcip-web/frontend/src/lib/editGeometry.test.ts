@@ -13,12 +13,51 @@ describe("hitTestEdit", () => {
     expect(drag).toEqual({ mode: "corner", ax: 0, ay: 12 });
   });
 
-  it("falls back to move inside the box and null outside", () => {
-    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 50, 5)).toEqual({
+  it("grabs nothing just outside a small box, where a new box starts instead", () => {
+    // A 40 by 100 box at 25 percent zoom: 10 by 25 screen px, the tab's tolerance 8 screen px.
+    const small = box([1000, 1000, 1040, 1100]);
+    const tol = 8 / 0.25;
+    expect(hitTestEdit(small, 1000 - 5 / 0.25, 1050, tol)).toBeNull();
+    expect(hitTestEdit(small, 1020, 1000 - 6 / 0.25, tol)).toBeNull();
+    expect(hitTestEdit(small, 1020, 1050, tol)).toBeNull();
+  });
+
+  it("grabs a corner only from inside or on the box, never from just outside it", () => {
+    // 30 by 70 screen px at 25 percent zoom; its corner radius is the tolerance, 8 screen px.
+    const b = box([1000, 1000, 1120, 1280]);
+    const tol = 8 / 0.25;
+    const out = 5 / 0.25;
+    expect(hitTestEdit(b, 1120 + out, 1000, tol)).toBeNull();
+    expect(hitTestEdit(b, 1120, 1000 - out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1120 + out, 1000 - out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1000 - out, 1280 + out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1116, 1004, tol)).toEqual({ mode: "corner", ax: 1000, ay: 1280 });
+    expect(hitTestEdit(b, 1120, 1000, tol)).toEqual({ mode: "corner", ax: 1000, ay: 1280 });
+  });
+
+  it("moves a small box by a band inside its edge and keeps an interior free", () => {
+    // 40 by 40 image px at 25 percent zoom, 10 screen px a side.
+    const small = box([1000, 1000, 1040, 1040]);
+    const tol = 8 / 0.25;
+    expect(hitTestEdit(small, 1004, 1020, tol)).toEqual({ mode: "move", lastX: 1004, lastY: 1020 });
+    expect(hitTestEdit(small, 1020, 1020, tol)).toBeNull();
+    expect(hitTestEdit(small, 1001, 1001, tol)).toMatchObject({ mode: "corner" });
+    expect(hitTestEdit(small, 990, 1020, tol)).toBeNull();
+  });
+
+  it("moves a box by its outline, and grabs nothing inside it or outside", () => {
+    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 3, 5)).toEqual({
       mode: "move",
       lastX: 50,
+      lastY: 3,
+    });
+    expect(hitTestEdit(box([0, 0, 100, 100]), 97, 50, 5)).toEqual({
+      mode: "move",
+      lastX: 97,
       lastY: 50,
     });
+    expect(hitTestEdit(box([0, 0, 100, 100]), 104, 50, 5)).toBeNull();
+    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 50, 5)).toBeNull();
     expect(hitTestEdit(box([0, 0, 100, 100]), 200, 200, 5)).toBeNull();
   });
 

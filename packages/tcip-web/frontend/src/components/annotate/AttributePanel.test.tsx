@@ -6,7 +6,6 @@ import { ATTR_TYPES } from "@/api/types.generated";
 import { AttributePanel } from "@/components/annotate/AttributePanel";
 import { NotificationsPane } from "@/components/Notifications";
 import { adoptLoad } from "@/lib/registrySave";
-import { NO_MATCHES, reviewItems, type ReviewItem } from "@/lib/reviewItems";
 import { useStore } from "@/store";
 import { loadOf } from "@/test/annotate";
 import { RESULTS_ANSWERS } from "@/test/deliveryRecords";
@@ -54,22 +53,13 @@ function fillAttributeDraft(name: string, values: string[]) {
   for (const value of values) enter("attribute value", value);
 }
 
-/** A box of the active subject on the canvas, focused. */
-function focusedBox(): ReviewItem {
+/** Put a box of the active subject, holding no value, on the canvas. */
+function addBox() {
   act(() =>
     useStore
       .getState()
       .add("boxes", { x1: 10, y1: 10, x2: 50, y2: 50, subject: SUBJECT, attributes: {} }),
   );
-  const { canvas } = useStore.getState();
-  const [item] = reviewItems({
-    canvas,
-    proposals: [],
-    matches: NO_MATCHES,
-    reviewing: false,
-    flags: canvas.flags,
-  });
-  return item;
 }
 
 const landed = LABEL_ANSWERS.registry_saved;
@@ -85,7 +75,7 @@ const ADD_A_VALUE = new RegExp(`^Add an? ${DECLARED} value$`);
 describe("AttributePanel attribute kinds", () => {
   it("offers exactly the kinds the backend's registry declares", () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: BARE }, UNSTORED));
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fireEvent.click(screen.getByText("Add attribute"));
     const options = screen.getByLabelText("attribute type").querySelectorAll("option");
     expect(Array.from(options, (o) => o.value)).toEqual([...ATTR_TYPES]);
@@ -96,18 +86,43 @@ describe("AttributePanel attribute kinds", () => {
 describe("AttributePanel presence", () => {
   it("is absent with no active subject, no focused shape and no image-level rating", () => {
     act(() => useStore.getState().setActiveSubject(null));
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     expect(screen.queryByTestId("subject-attributes")).toBeNull();
   });
 
-  it("shows the active subject's attribute block and the focused shape's subject", () => {
+  it("shows the active subject's declared attributes and no per-shape value select", () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED));
-    render(<AttributePanel focused={focusedBox()} />);
+    addBox();
+    render(<AttributePanel />);
     expect(screen.getByText(`${SUBJECT} attributes`)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add attribute" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: DECLARED })).toBeInTheDocument();
-    // One beside the focused shape's select, one in the subject's declared attributes.
-    expect(screen.getAllByRole("button", { name: ADD_A_VALUE })).toHaveLength(2);
+    expect(screen.queryByRole("combobox", { name: DECLARED })).toBeNull();
+    expect(screen.getAllByRole("button", { name: ADD_A_VALUE })).toHaveLength(1);
+  });
+});
+
+describe("AttributePanel image ratings", () => {
+  it("sets a rating's value by its button, keeps it pressed again, and clears it by unset", () => {
+    act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED));
+    render(<AttributePanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Add rating" }));
+    const value = new RegExp(`^${DECLARED_VALUES[1]}, ${DECLARED} of the ${SUBJECT} rating$`);
+
+    fireEvent.click(screen.getByRole("button", { name: value }));
+    expect(useStore.getState().canvas.imageAnnotations.at(-1)?.attributes).toEqual({
+      [DECLARED]: DECLARED_VALUES[1],
+    });
+    expect(screen.getByRole("button", { name: value })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: value }));
+    expect(useStore.getState().canvas.imageAnnotations.at(-1)?.attributes).toEqual({
+      [DECLARED]: DECLARED_VALUES[1],
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `unset, ${DECLARED} of the ${SUBJECT} rating` }),
+    );
+    expect(useStore.getState().canvas.imageAnnotations.at(-1)?.attributes).toEqual({});
   });
 });
 
@@ -115,7 +130,8 @@ describe("AttributePanel authoring", () => {
   it("posts the grown registry with the loaded version, installs it and counts the unset shapes", async () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: BARE }, UNSTORED));
     const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(landed);
-    render(<AttributePanel focused={focusedBox()} />);
+    addBox();
+    render(<AttributePanel />);
     fillAttributeDraft("size", ["small", "large"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -134,7 +150,7 @@ describe("AttributePanel authoring", () => {
   it("declares every value entered, the one still in the box included, as one attribute", async () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: BARE }, UNSTORED));
     const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(landed);
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "half"]);
     fireEvent.change(screen.getByLabelText("attribute value"), { target: { value: "open" } });
 
@@ -153,7 +169,7 @@ describe("AttributePanel authoring", () => {
   it("adds several values to a declared attribute with no shape focused", async () => {
     act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED));
     const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(landed);
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fireEvent.click(screen.getByRole("button", { name: ADD_A_VALUE }));
     await act(() => Promise.resolve(enter(`new ${DECLARED} value`, "half")));
     await act(() => Promise.resolve(enter(`new ${DECLARED} value`, "wide")));
@@ -175,7 +191,7 @@ describe("AttributePanel authoring", () => {
   it("refuses a name the subject already declares, inline, and posts nothing", async () => {
     act(() => adoptLoad(LABEL_ANSWERS.registry_loaded));
     const saveSpy = vi.spyOn(subjectsApi, "save");
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft(DECLARED, ["large"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -191,7 +207,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
     const gap = LABEL_ANSWERS.registry_audit_gap;
     vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(gap));
 
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "open"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -217,7 +233,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
     vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(gap));
     vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
 
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "open"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -231,7 +247,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
     const loaded = LABEL_ANSWERS.registry_loaded;
     vi.spyOn(subjectsApi, "load").mockResolvedValue(loaded);
 
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "open"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -242,7 +258,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
   it("dismissed in place, takes the refused save from the list and puts focus on the panel", async () => {
     vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
     vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "open"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -260,7 +276,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
     const saveSpy = vi.spyOn(subjectsApi, "save").mockRejectedValueOnce(await thrown(stale));
     vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
 
-    render(<AttributePanel focused={null} />);
+    render(<AttributePanel />);
     fillAttributeDraft("opening", ["closed", "open"]);
     await act(() => Promise.resolve(fireEvent.click(screen.getByText("Add"))));
 
@@ -286,7 +302,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
     vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
     render(
       <>
-        <AttributePanel focused={null} />
+        <AttributePanel />
         <NotificationsPane />
       </>,
     );
@@ -309,7 +325,7 @@ describe("AttributePanel registry-growing on a lost audit line", () => {
 
     render(
       <>
-        <AttributePanel focused={null} />
+        <AttributePanel />
         <NotificationsPane />
       </>,
     );

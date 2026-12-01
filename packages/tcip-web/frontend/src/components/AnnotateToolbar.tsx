@@ -1,16 +1,17 @@
 /**
  * Annotate-tab toolbar, three groups that break onto further lines as the work area narrows: the
  * tool mode (Point, Box, Polygon) with the
- * engine prompt; the subject picker, the Edit menu (Snap, Stream, Cut, Undo, Redo), the View menu
- * (Labels, Proposals, Predictions), Save and the band picker for a multispectral image; then the
- * image stepper with its filter by annotation status or a review queue's rank order, whose select
- * also opens the review queue's launch, and the Complete control.
+ * engine prompt; the subject picker, the active subject's attribute values as a row of buttons, the
+ * Edit menu (Snap, Stream, Cut, Undo, Redo), the View menu (Labels, Proposals, Predictions), Save
+ * and the band picker for a multispectral image; then the image stepper with its filter by
+ * annotation status or a review queue's rank order, whose select also opens the review queue's
+ * launch, the Complete control and Help.
  */
 
 import { useMemo, useState, type ReactNode } from "react";
 
 import { subjectColor } from "@/api/subjects";
-import { AttributePanel } from "@/components/annotate/AttributePanel";
+import { AttributePanel, ValueButtons } from "@/components/annotate/AttributePanel";
 import { EnginePrompt } from "@/components/annotate/EnginePrompt";
 import { ReviewQueueLaunch } from "@/components/annotate/ReviewQueueLaunch";
 import { BandPicker } from "@/components/BandPicker";
@@ -30,10 +31,11 @@ import { currentImage } from "@/lib/paths";
 import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import type { ReviewItem } from "@/lib/reviewItems";
 import { useSubjectColors } from "@/lib/subjectColors";
+import { firstAttribute } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage, labelsRefusal } from "@/store/slices/canvas";
-import { selectProjectRoot } from "@/store/slices/gui";
-import { isFinished, type AnnotateView, type SubjectState } from "@/store/types";
+import { selectProjectRoot, valueTarget } from "@/store/slices/gui";
+import { isFinished, TOOL_ARRAY, type AnnotateView, type SubjectState } from "@/store/types";
 
 /** A button that drops a menu beneath itself; the menu closes on any click outside it. */
 function MenuButton({
@@ -189,7 +191,7 @@ export function AnnotateToolbar({
   onView: (next: AnnotateView) => void;
   // Whether a predictions bucket is selected, so the Predictions entry has something to show.
   predictionsAvailable: boolean;
-  // The focused item, whose attributes the subject menu edits when it is an annotation.
+  // The focused item, whose attribute values the value row sets when it is an annotation.
   focused: ReviewItem | null;
 }) {
   const dataset = useStore((s) => s.gui.dataset);
@@ -240,6 +242,22 @@ export function AnnotateToolbar({
   const polygonTools = mode === "polygon";
 
   const activeCount = activeSubject ? (subjectCounts.get(activeSubject) ?? 0) : 0;
+
+  // The active subject's attributes, whose values the row chooses for the selected annotation of
+  // that subject and for the boxes drawn next.
+  const chooseValue = useStore((s) => s.chooseValue);
+  const setHelpOpen = useStore((s) => s.setHelpOpen);
+  const activeValues = useStore((s) => (activeSubject ? s.activeValues[activeSubject] : undefined));
+  const valueAttributes = Object.entries(
+    (activeSubject && registry[activeSubject]?.attributes) || {},
+  );
+  const digitAttribute = activeSubject ? firstAttribute(registry, activeSubject)?.name : undefined;
+  const target = activeSubject ? valueTarget(focused, activeSubject) : null;
+  const targetShape =
+    target &&
+    { boxes: canvasBoxes, polygons: canvasPolygons, points: canvasPoints }[
+      TOOL_ARRAY[target.shape]
+    ][target.index];
 
   async function addNewSubject() {
     const found = discovered.filter((n) => !subjectNames.includes(n));
@@ -376,12 +394,28 @@ export function AnnotateToolbar({
                       New subject
                     </button>
                   </div>
-                  <AttributePanel focused={focused} />
+                  <AttributePanel />
                 </div>
               </>
             )}
           </div>
         </div>
+
+        {activeSubject && valueAttributes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {valueAttributes.map(([name, def]) => (
+              <ValueButtons
+                key={name}
+                attribute={name}
+                values={def.values}
+                chosen={target ? targetShape?.attributes[name] : activeValues?.[name]}
+                digits={name === digitAttribute}
+                actsOn={target ? `${name} of the selected shape` : `${name} new boxes take`}
+                onChoose={(value) => chooseValue(target, activeSubject, name, value)}
+              />
+            ))}
+          </div>
+        )}
 
         <MenuButton label="Edit" pressed={annotateUi.snap || annotateUi.stream || annotateUi.cut}>
           {(close) => (
@@ -552,6 +586,15 @@ export function AnnotateToolbar({
             />
             {subjectState === "negative" ? "Complete (none)" : "Complete"}
           </label>
+
+          <button
+            type="button"
+            className="tcip-btn h-[30px]"
+            onClick={() => setHelpOpen(true)}
+            title="Shortcuts and canvas gestures (?)"
+          >
+            Help
+          </button>
         </div>
       </div>
     </div>

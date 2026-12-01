@@ -16,12 +16,21 @@ export type EditDrag =
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** What a mouse-down at (x, y) grabs: the nearest handle within `tol`, else the shape
- *  body (move), else nothing. Nearest, not first within tolerance, so small boxes and
- *  dense polygons hand you the corner you aimed at. */
+// Provisional shares of a box's shorter side, chosen so it keeps an interior; the owner judges them.
+const CORNER_SHARE = 1 / 3;
+const BAND_SHARE = 1 / 4;
+
+/** What a mouse-down at (x, y) grabs. On a box, only a press inside or on it grabs anything: the
+ *  nearest corner within the smaller of `tol` and a third of its shorter side, else a band inside
+ *  its edge as wide as the smaller of `tol` and a quarter of that side (move), else nothing, so
+ *  its interior and everything outside it are free for a new box. On a polygon: the nearest
+ *  vertex within `tol`, else its body (move), else nothing. Nearest, not first within tolerance,
+ *  so small boxes and dense polygons hand you the corner you aimed at. */
 export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number): EditDrag | null {
   if (shape.kind === "box") {
     const [x1, y1, x2, y2] = shape.box;
+    if (x < x1 || x > x2 || y < y1 || y > y2) return null;
+    const side = Math.min(x2 - x1, y2 - y1);
     const corners: [number, number][] = [
       [x1, y1],
       [x2, y1],
@@ -29,7 +38,7 @@ export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number)
       [x1, y2],
     ];
     let best = -1;
-    let bestDist = tol;
+    let bestDist = Math.min(tol, side * CORNER_SHARE);
     for (let i = 0; i < 4; i++) {
       const d = Math.hypot(x - corners[i][0], y - corners[i][1]);
       if (d <= bestDist) {
@@ -41,8 +50,8 @@ export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number)
       const [ax, ay] = corners[(best + 2) % 4]; // the opposite corner stays anchored
       return { mode: "corner", ax, ay };
     }
-    if (x >= x1 && x <= x2 && y >= y1 && y <= y2) return { mode: "move", lastX: x, lastY: y };
-    return null;
+    const toEdge = Math.min(x - x1, x2 - x, y - y1, y2 - y);
+    return toEdge <= Math.min(tol, side * BAND_SHARE) ? { mode: "move", lastX: x, lastY: y } : null;
   }
   let best = -1;
   let bestDist = tol;

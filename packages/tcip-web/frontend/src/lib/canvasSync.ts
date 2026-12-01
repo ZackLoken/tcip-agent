@@ -22,6 +22,7 @@ import type {
   CanvasClass,
   CanvasStatePayload,
   CaptureImage,
+  RegistrySubjects,
   ServedFlag,
   Viewport,
   ViewState,
@@ -38,7 +39,7 @@ import {
   type ReviewItem,
 } from "@/lib/reviewItems";
 import {
-  authorshipLabel,
+  annotationSymbol,
   CASING,
   dashUnitsFor,
   DRAFT_DASH,
@@ -47,6 +48,7 @@ import {
   FOCUS_HALO,
   lineStyleOf,
   type LineStyle,
+  type MatchType,
   outlineColor,
   PROMPT_POINT_STYLE,
   PROPOSAL_STYLE,
@@ -56,7 +58,9 @@ import type { HostSize } from "@/lib/viewGeometry";
 import type { CanvasState } from "@/store/slices/canvas";
 import type { AnnotateUiState } from "@/store/slices/registryStatus";
 import type {
+  CanvasAnnotation,
   CanvasContent,
+  ColorBy,
   DrawingBox,
   Mode,
   Proposal,
@@ -190,6 +194,9 @@ export function buildAnnotateShapes(
     visible: boolean;
     /** A subject's color, for the box being dragged out. */
     colorFor: (subject: string) => string;
+    /** The subject registry, whose attributes an annotation is colored and labeled by. */
+    registry: RegistrySubjects;
+    colorBy: ColorBy;
     /** The proposals the canvas shows. */
     proposals?: Proposal[];
     /** The points and boxes held for the segmenter, as the store holds them. */
@@ -260,15 +267,28 @@ export function buildAnnotateShapes(
   const proposed: CanvasShape[] = [];
   const flagged: CanvasShape[] = [];
 
+  const symbol = (
+    shape: Pick<CanvasAnnotation, "subject" | "attributes" | "authorship">,
+    match: MatchType | null | undefined,
+    at: boolean,
+  ) =>
+    annotationSymbol(shape, {
+      match: match ?? null,
+      registry: args.registry,
+      colorBy: args.colorBy,
+      focused: at,
+    });
+
   args.boxes.forEach((b, i) => {
     const boxFocused = isFocused("box", i);
     if (!visible("box", b.subject, boxFocused)) return;
+    const { color, label } = symbol(b, statuses.boxes[i], boxFocused);
     shapes.push({
       kind: "box",
       xyxy: [r1(b.x1), r1(b.y1), r1(b.x2), r1(b.y2)],
-      color: outlineColor(b.subject, statuses.boxes[i] ?? null),
+      color,
       ...strokeOf(lineStyleOf(b.authorship), boxFocused),
-      label: boxFocused ? authorshipLabel(b.subject, b.authorship) : null,
+      label,
       fill: false,
       tag: "gt",
     });
@@ -280,7 +300,7 @@ export function buildAnnotateShapes(
     shapes.push({
       kind: "box",
       xyxy: [r1(x1), r1(y1), r1(x2), r1(y2)],
-      color: outlineColor(p.subject, statuses.polygons[i] ?? null),
+      color: symbol(p, statuses.polygons[i], false).color,
       ...strokeOf(lineStyleOf(p.authorship), false),
       label: null,
       fill: false,
@@ -290,13 +310,14 @@ export function buildAnnotateShapes(
   args.polygons.forEach((p, i) => {
     const polygonFocused = isFocused("polygon", i);
     if (!visible("polygon", p.subject, polygonFocused)) return;
+    const { color, label } = symbol(p, statuses.polygons[i], polygonFocused);
     p.rings.forEach((ring, ri) => {
       shapes.push({
         kind: "polygon",
         points: rPts(ring),
-        color: outlineColor(p.subject, statuses.polygons[i] ?? null),
+        color,
         ...strokeOf(lineStyleOf(p.authorship), polygonFocused),
-        label: ri === 0 && polygonFocused ? authorshipLabel(p.subject, p.authorship) : null,
+        label: ri === 0 ? label : null,
         fill: false,
         tag: "gt",
       });
@@ -307,12 +328,13 @@ export function buildAnnotateShapes(
   args.points.forEach((p, i) => {
     const pointFocused = isFocused("point", i);
     if (!visible("point", p.subject, pointFocused)) return;
+    const { color, label } = symbol(p, statuses.points[i], pointFocused);
     shapes.push({
       kind: "point",
       points: [[r1(p.x), r1(p.y)]],
-      color: outlineColor(p.subject, statuses.points[i] ?? null),
+      color,
       ...strokeOf(lineStyleOf(p.authorship), pointFocused),
-      label: pointFocused ? authorshipLabel(p.subject, p.authorship) : null,
+      label,
       tag: "gt",
     });
   });

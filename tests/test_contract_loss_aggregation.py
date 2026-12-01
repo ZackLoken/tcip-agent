@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("torch")
 import torch  # noqa: E402
 
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose  # noqa: E402
 from tcip_mcp.pipelines.model_contract import (
     check_model_contract,
     overfit_check,
@@ -19,6 +20,13 @@ from tests._training_values import overfit_optimizer  # noqa: E402
 
 # What the smokes below synthesize their batch at, the shape a run resolves for itself.
 CLS_DIMS = {"in_chans": 3, "num_classes": 2, "img_size": (64, 64)}
+
+
+def _predicted() -> dict[str, torch.Tensor]:
+    """Return a classifier's evaluation output predicting class 0 for both smoked images."""
+    return compose(
+        [{PREDICTION_KEY["classification"]: torch.zeros(2, dtype=torch.int64)}]
+    )
 
 
 class _ThreeTermLoss(torch.nn.Module):
@@ -37,7 +45,7 @@ class _ThreeTermLoss(torch.nn.Module):
                 "second": self.scale * 10.0,
                 "third": self.scale * 100.0,
             }
-        return {"logits": torch.zeros(2, 1)}
+        return _predicted()
 
 
 class _NonFiniteSecondTerm(torch.nn.Module):
@@ -55,7 +63,7 @@ class _NonFiniteSecondTerm(torch.nn.Module):
                 "first": self.scale * 1.0,
                 "second": torch.tensor(float("nan")),
             }
-        return {"logits": torch.zeros(2, 1)}
+        return _predicted()
 
 
 class _UnoptimizedCompanionTerm(torch.nn.Module):
@@ -78,7 +86,7 @@ class _UnoptimizedCompanionTerm(torch.nn.Module):
                 "primary": primary,
                 "companion": 2.0 * (4.0 - primary.detach()),
             }
-        return {"logits": torch.zeros(2, 1)}
+        return _predicted()
 
 
 class _TwoOptimizableTerms(torch.nn.Module):
@@ -97,7 +105,7 @@ class _TwoOptimizableTerms(torch.nn.Module):
                 "a_term": (self.a - 1.0) ** 2,
                 "b_term": 0.5 * (self.b + 1.0) ** 2,
             }
-        return {"logits": torch.zeros(2, 1)}
+        return _predicted()
 
 
 def test_train_loss_is_the_sum_of_every_returned_loss_term() -> None:

@@ -7,10 +7,19 @@ afterEach(() => {
   cleanup();
 });
 
-function Harness({ onKey, onEnter }: { onKey: () => void; onEnter: () => void }) {
+function Harness({
+  onKey,
+  onEnter,
+  onEscape = () => {},
+}: {
+  onKey: () => void;
+  onEnter: () => void;
+  onEscape?: () => void;
+}) {
   useKeyboardShortcuts([
     { keys: "a", action: onKey },
     { keys: "enter", action: onEnter },
+    { keys: "escape", action: onEscape },
   ]);
   return (
     <div>
@@ -47,5 +56,31 @@ describe("useKeyboardShortcuts", () => {
 
     expect(onEnter).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("leaves Escape on a focused button to the button's own panel, unprevented and unfired", () => {
+    const onEscape = vi.fn();
+    const { getByTestId } = render(
+      <Harness onKey={vi.fn()} onEnter={vi.fn()} onEscape={onEscape} />,
+    );
+
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    getByTestId("btn").dispatchEvent(event);
+
+    expect(onEscape).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("answers a key a button does not act on while the button holds focus after a click", () => {
+    const onKey = vi.fn();
+    const { getByTestId } = render(<Harness onKey={onKey} onEnter={vi.fn()} />);
+
+    const btn = getByTestId("btn");
+    btn.click();
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+
+    expect(onKey).toHaveBeenCalledTimes(1);
   });
 });

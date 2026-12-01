@@ -19,6 +19,7 @@ from scipy.spatial.distance import cdist
 from torch.distributions import Categorical
 from torch.nn import functional
 
+from tcip_mcp.pipelines.eval_output import PROBABILITIES, class_probabilities
 from tcip_mcp.pipelines.model_contract import DETECTOR_TASKS
 
 if TYPE_CHECKING:
@@ -50,10 +51,10 @@ class BaseScorer(ABC):
 
 
 class UncertaintyScorer(BaseScorer):
-    """Score by prediction uncertainty (entropy of softmax outputs).
+    """Score by prediction uncertainty.
 
     For detection: uses mean confidence of top-scoring detections.
-    For classification/ordinal: uses entropy of class probabilities.
+    For any other model: uses the entropy of its heads' class probabilities.
     """
 
     def __init__(self, task: str) -> None:
@@ -69,9 +70,11 @@ class UncertaintyScorer(BaseScorer):
     ) -> list[tuple[Path | BandGroupRef, float]]:
         """Return (path, uncertainty) pairs sorted descending; ``labeled`` is not read.
 
-        A detector's uncertainty is one minus its mean detection score, 0.0 for no detection;
-        any other model's is the mean softmax entropy over its heads' logits. Raises
-        ``ValueError`` for an output carrying no class logits.
+        A detector's uncertainty is one minus its mean detection score, 0.0 for no detection.
+        Any other model's is the mean over its heads of each head's entropy over the class axis
+        of its class probabilities (``eval_output.class_probabilities``), averaged over its
+        samples and pixels. Raises ``ValueError`` for an output carrying no class probabilities,
+        and propagates ``class_probabilities``' refusal.
         """
         model = predictor.model
         model.eval()
@@ -91,23 +94,19 @@ class UncertaintyScorer(BaseScorer):
                 )
             else:
                 outputs = model(tensor)
-                heads = (
-                    outputs.values()
-                    if isinstance(outputs, dict)
-                    else [outputs]
+                probabilities = class_probabilities(
+                    outputs if isinstance(outputs, dict) else {}
                 )
-                # Multi-head: average classification-style entropy across all heads.
-                entropies = [
-                    Categorical(logits=v).entropy().mean().item()
-                    for v in heads
-                    if isinstance(v, torch.Tensor) and v.dim() >= 2
-                ]
-                if not entropies:
+                if not probabilities:
                     raise ValueError(
-                        f"the uncertainty scorer cannot score a {self.task} model: "
-                        "its output carries no class logits to take an entropy of."
+                        f"the uncertainty scorer cannot score a {self.task} model: no head of "
+                        f"its output carries class probabilities under {PROBABILITIES!r} to "
+                        "take an entropy of."
                     )
-                uncertainty = fmean(entropies)
+                uncertainty = fmean(
+                    Categorical(probs=p).entropy().mean().item()
+                    for p in probabilities
+                )
 
             scored.append((path, uncertainty))
 
