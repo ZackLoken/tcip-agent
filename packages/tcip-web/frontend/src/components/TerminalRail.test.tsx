@@ -3,21 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 // jsdom lacks xterm's canvas and measurement APIs, so the emulator and its addons are mocked unless
 // a test sets `emulator.real`; vi.hoisted makes these exist when the hoisted vi.mock factories run.
-const { termInstances, MockTerminal, painted, emulator } = vi.hoisted(() => {
-  // The pixel width the mock paints its screen at: 8 px per column, or 0 for an unpainted one.
-  const painted = { columnPx: 8 };
+const { termInstances, MockTerminal, emulator } = vi.hoisted(() => {
   class MockTerminal {
     static instances: MockTerminal[] = [];
     rows = 30;
     cols = 100;
     unicode = { activeVersion: "6" };
-    open = vi.fn((host: HTMLElement) => {
-      const screen = document.createElement("div");
-      screen.className = "xterm-screen";
-      screen.getBoundingClientRect = () =>
-        ({ width: painted.columnPx * this.cols, height: 0 }) as DOMRect;
-      host.appendChild(screen);
-    });
+    open = vi.fn();
     loadAddon = vi.fn();
     write = vi.fn();
     reset = vi.fn();
@@ -39,7 +31,7 @@ const { termInstances, MockTerminal, painted, emulator } = vi.hoisted(() => {
     real: false,
     term: null,
   };
-  return { termInstances: MockTerminal.instances, MockTerminal, painted, emulator };
+  return { termInstances: MockTerminal.instances, MockTerminal, emulator };
 });
 vi.mock("@xterm/xterm", async (importOriginal) => {
   const xterm = await importOriginal<typeof import("@xterm/xterm")>();
@@ -98,11 +90,14 @@ import {
   type TerminalServedFrame,
   UNLAUNCHABLE,
 } from "@/api/types.generated";
-import { TerminalRail } from "@/components/TerminalRail";
+import { Dock } from "@/components/Dock";
 import { AGENT_NAME } from "@/lib/agentName";
+import { closePane, minimizePane, openPane, paneState, TERMINAL } from "@/lib/dock";
 import { MAX_BACKOFF_MS } from "@/lib/reconnectingSocket";
 import { useStore } from "@/store";
+import { RESUME_FAULT_KEY, RESUME_FAULT_SAID } from "@/store/slices/panes";
 import { RESULTS_ANSWERS } from "@/test/deliveryRecords";
+import { measureWindow } from "@/test/dock";
 import { entriesSaying } from "@/test/notifications";
 import { thrown } from "@/test/refusals";
 import { TERMINAL_ANSWERS } from "@/test/terminal";
@@ -138,11 +133,26 @@ type Globals = { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
 // Read before any test overrides them.
 const JSDOM_PLATFORM = navigator.platform;
-const JSDOM_INNER_WIDTH = window.innerWidth;
 const ACT_ENVIRONMENT = (globalThis as Globals).IS_REACT_ACT_ENVIRONMENT;
+
+/** The terminal's pane, shown by the dock's own open command. */
+function openTerminal() {
+  openPane(useStore.getState().dockModel, TERMINAL);
+}
+
+/** The terminal's pane removed from the arrangement by the dock's own close command. */
+function closeTerminal() {
+  closePane(useStore.getState().dockModel, TERMINAL);
+}
+
+/** The docking layout the window draws, over the store's arrangement, with an empty work area. */
+function renderPane() {
+  return render(<Dock model={useStore.getState().dockModel} work={null} />);
+}
 
 afterEach(cleanup);
 beforeEach(() => {
+  measureWindow();
   localStorage.clear();
   termInstances.length = 0;
   emulator.real = false;
@@ -159,12 +169,16 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   }));
   useStore.setState({
+    user: "grower",
     pendingTerminalMessages: [],
+    terminalSession: null,
     terminalPhase: "live",
     terminalProvider: null,
+    terminalError: null,
     notifications: [],
   });
-  useStore.getState().setTerminalOpen(true);
+  useStore.getState().resetDockLayout();
+  openTerminal();
   vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
   vi.mocked(terminalApi.createSession).mockResolvedValue(LAUNCH);
   vi.mocked(terminalApi.end).mockResolvedValue(ENDED);
@@ -203,16 +217,30 @@ async function openSocket(index = 0): Promise<MockWebSocket> {
 }
 
 describe("TerminalRail", () => {
-  it("renders nothing when the rail is closed", () => {
-    useStore.getState().setTerminalOpen(false);
-    const { container } = render(<TerminalRail />);
-    expect(container).toBeEmptyDOMElement();
+  it("holds no terminal and creates no session while its pane is closed", async () => {
+    closeTerminal();
+    renderPane();
+    await act(async () => {});
+    expect(screen.queryByTestId("terminal-host")).not.toBeInTheDocument();
+    expect(terminalApi.status).not.toHaveBeenCalled();
+    expect(terminalApi.createSession).not.toHaveBeenCalled();
+  });
+
+  it("creates no session in a pane opened before the person is named, and says when it starts", async () => {
+    useStore.setState({ user: "" });
+    renderPane();
+    expect(
+      await screen.findByText("The agent terminal starts once you enter your name."),
+    ).toBeInTheDocument();
+    await act(async () => {});
+    expect(terminalApi.createSession).not.toHaveBeenCalled();
+    expect(MockWebSocket.instances).toHaveLength(0);
   });
 
   it("shows the row's own reason when its harness is unavailable", async () => {
     const { status_absent: absent } = TERMINAL_ANSWERS;
     vi.mocked(terminalApi.status).mockResolvedValue(absent);
-    render(<TerminalRail />);
+    renderPane();
     const [first] = absent.providers;
     expect(
       await screen.findByText(first.kind === UNLAUNCHABLE ? first.why : ""),
@@ -222,7 +250,7 @@ describe("TerminalRail", () => {
 
   it("a transient status failure is retryable, not latched", async () => {
     vi.mocked(terminalApi.status).mockRejectedValueOnce(new Error("backend down"));
-    render(<TerminalRail />);
+    renderPane();
     expect(await screen.findByText(/Couldn't reach the TCIP backend/)).toBeInTheDocument();
     // Backend comes back; Retry re-probes and the terminal mounts.
     vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
@@ -232,7 +260,7 @@ describe("TerminalRail", () => {
 
   it("creates a session by the named person and attaches the terminal when available", async () => {
     useStore.setState({ user: "jordan" });
-    render(<TerminalRail />);
+    renderPane();
     expect(await screen.findByTestId("terminal-host")).toBeInTheDocument();
     await waitFor(() =>
       expect(terminalApi.createSession).toHaveBeenCalledWith({
@@ -248,11 +276,83 @@ describe("TerminalRail", () => {
     expect(termInstances[0].open).toHaveBeenCalled();
   });
 
-  it("minimize hides the rail (session survives server-side)", async () => {
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
+  it("Minimize keeps the pane as a tab of the strip, its socket on the same session", async () => {
+    renderPane();
+    const ws = await openSocket();
     fireEvent.click(screen.getByLabelText("Minimize agent terminal"));
-    expect(useStore.getState().terminalOpen).toBe(false);
+    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("minimized");
+    expect(useStore.getState().terminalSession).toBe(FIRST_ID);
+    expect(ws.close).not.toHaveBeenCalled();
+    expect(terminalApi.end).not.toHaveBeenCalled();
+  });
+
+  describe("the session outlives its pane", () => {
+    it("attaches a pane closed and reopened, and one minimized and reopened, to the one session, replaying it", async () => {
+      renderPane();
+      await openSocket();
+      act(() => closeTerminal());
+      expect(screen.queryByTestId("terminal-host")).not.toBeInTheDocument();
+      act(() => openTerminal());
+      const reopened = await openSocket(1);
+      expect(reopened.url).toContain(`/api/terminal/ws/${FIRST_ID}`);
+      served(reopened, { type: "output", data: "held screen", replay: true });
+      expect(termInstances.at(-1)!.write).toHaveBeenCalledWith("held screen", expect.any(Function));
+
+      act(() => minimizePane(useStore.getState().dockModel, TERMINAL));
+      act(() => openTerminal());
+      await act(async () => {});
+      expect(MockWebSocket.instances).toHaveLength(2);
+      expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
+      expect(terminalApi.end).not.toHaveBeenCalled();
+    });
+
+    it("keeps the id of a create that answers after its pane closed, which the reopened pane attaches to", async () => {
+      const answer = Promise.withResolvers<typeof LAUNCH>();
+      vi.mocked(terminalApi.createSession).mockReturnValueOnce(answer.promise);
+      renderPane();
+      await waitFor(() => expect(terminalApi.createSession).toHaveBeenCalledTimes(1));
+      act(() => closeTerminal());
+      await act(() => Promise.resolve(answer.resolve(LAUNCH)));
+      expect(useStore.getState().terminalSession).toBe(FIRST_ID);
+      expect(MockWebSocket.instances).toHaveLength(0);
+
+      act(() => openTerminal());
+      const ws = await openSocket();
+      expect(ws.url).toContain(`/api/terminal/ws/${FIRST_ID}`);
+      expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("observes an End answered while the pane is closed, releasing the launch's fault", async () => {
+      vi.mocked(terminalApi.createSession).mockResolvedValue(TERMINAL_ANSWERS.fault_launch);
+      const answer = Promise.withResolvers<TerminalEnd>();
+      vi.mocked(terminalApi.end).mockReturnValueOnce(answer.promise);
+      renderPane();
+      await openSocket();
+      await screen.findByText(RESUME_FAULT_SAID);
+      exitAgent();
+      act(() => closeTerminal());
+      await act(() => Promise.resolve(answer.resolve(ENDED)));
+
+      const s = useStore.getState();
+      expect(s.terminalPhase).toBe("ended");
+      expect(s.terminalSession).toBeNull();
+      expect(s.notifications.find((entry) => entry.key === RESUME_FAULT_KEY)).toBeUndefined();
+    });
+
+    it("lands a submit in flight across a close and reopen once, to the same session", async () => {
+      const taken = Promise.withResolvers<null>();
+      vi.mocked(terminalApi.submit).mockReturnValueOnce(taken.promise);
+      renderPane();
+      await openSocket();
+      act(() => useStore.getState().sendToAgentTerminal("survey the plot"));
+      await waitFor(() => expect(submitted()).toEqual([[FIRST_ID, "survey the plot"]]));
+      act(() => closeTerminal());
+      act(() => openTerminal());
+      await act(() => Promise.resolve(taken.resolve(null)));
+      await openSocket(1);
+      expect(submitted()).toEqual([[FIRST_ID, "survey the plot"]]);
+      expect(useStore.getState().pendingTerminalMessages).toEqual([]);
+    });
   });
 
   describe("pasting into a real xterm", () => {
@@ -282,7 +382,7 @@ describe("TerminalRail", () => {
 
     /** Render the rail live, with xterm's input textarea and the input frames sent the program. */
     async function mounted() {
-      render(<TerminalRail />);
+      renderPane();
       const host = await screen.findByTestId("terminal-host");
       const ws = await openSocket();
       return { host, ws, textarea: host.querySelector("textarea")!, input: () => inputSent(ws) };
@@ -365,8 +465,8 @@ describe("TerminalRail", () => {
 
     it("a reopened rail sends nothing for its replay, and what is typed next as typed", async () => {
       await mounted();
-      act(() => useStore.getState().setTerminalOpen(false));
-      act(() => useStore.getState().setTerminalOpen(true));
+      act(() => closeTerminal());
+      act(() => openTerminal());
       await screen.findByTestId("terminal-host");
       const reopened = await openSocket(1);
       await programSets(reopened, REPLAY, bracketedPasteOn, true);
@@ -396,7 +496,7 @@ describe("TerminalRail", () => {
   it("copies the terminal selection to the clipboard when a drag-select ends", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     withClipboard({ writeText });
-    render(<TerminalRail />);
+    renderPane();
     const host = await screen.findByTestId("terminal-host");
     await waitFor(() => expect(termInstances[0].focus).toHaveBeenCalled());
     const term = termInstances[0];
@@ -406,174 +506,12 @@ describe("TerminalRail", () => {
     expect(writeText).toHaveBeenCalledWith("selected transcript text");
   });
 
-  it("exposes a resize separator", async () => {
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
-    expect(screen.getByLabelText("Resize agent terminal")).toBeInTheDocument();
-  });
-
-  it("resizes by one painted terminal column per arrow key and persists the width", async () => {
-    painted.columnPx = 8;
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
-    await waitFor(() => expect(termInstances[0].open).toHaveBeenCalled());
-    const handle = screen.getByLabelText("Resize agent terminal");
-    const rail = screen.getByLabelText("Agent terminal");
-    expect(rail.style.width).toBe("480px");
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(rail.style.width).toBe("488px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("488");
-    fireEvent.keyDown(handle, { key: "ArrowRight" });
-    fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(rail.style.width).toBe("472px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("472");
-  });
-
-  it("a drag's release persists the width displayed then, a key resize during it included", async () => {
-    painted.columnPx = 8;
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
-    await waitFor(() => expect(termInstances[0].open).toHaveBeenCalled());
-    const handle = screen.getByLabelText("Resize agent terminal");
-    const rail = screen.getByLabelText("Agent terminal");
-    fireEvent.mouseDown(handle);
-    fireEvent.mouseMove(window, { clientX: window.innerWidth - 560 });
-    fireEvent.mouseMove(window, { clientX: window.innerWidth - 600 });
-    expect(rail.style.width).toBe("600px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBeNull();
-    fireEvent.mouseUp(window);
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("600");
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(rail.style.width).toBe("608px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("608");
-
-    fireEvent.mouseDown(handle);
-    fireEvent.mouseMove(window, { clientX: window.innerWidth - 640 });
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("608");
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(rail.style.width).toBe("648px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("648");
-    fireEvent.mouseUp(window);
-    expect(rail.style.width).toBe("648px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("648");
-  });
-
-  it("a release delivered as soon as the dragged width is committed persists that width", async () => {
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
-    const rail = screen.getByLabelText("Agent terminal");
-    fireEvent.mouseDown(screen.getByLabelText("Resize agent terminal"));
-    // A browser reports the move as the current event, which React schedules as continuous work;
-    // jsdom still reports the mousedown, which React would render and flush synchronously.
-    const move = new MouseEvent("mousemove", { clientX: window.innerWidth - 600 });
-    vi.spyOn(window, "event", "get").mockReturnValue(move);
-    // Each clock read passes React's 5 ms frame, so the scheduler yields after the commit.
-    let now = performance.now();
-    vi.spyOn(performance, "now").mockImplementation(() => (now += 6));
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
-    const released = new Promise<void>((resolve) => {
-      const observer = new MutationObserver(() => {
-        observer.disconnect();
-        window.dispatchEvent(new MouseEvent("mouseup"));
-        resolve();
-      });
-      observer.observe(rail, { attributeFilter: ["style"] });
-    });
-    window.dispatchEvent(move);
-    await released;
-    expect(rail.style.width).toBe("600px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBe("600");
-  });
-
-  describe("when the window's width changes", () => {
-    /** Make the window `px` wide for the running test and tell the page it was resized. */
-    function resizeWindowTo(px: number) {
-      vi.stubGlobal("innerWidth", px);
-      fireEvent(window, new Event("resize"));
-    }
-
-    /** Render the rail in a window `px` wide, ready for arrow-key resizes. */
-    async function renderedAt(px: number) {
-      painted.columnPx = 8;
-      vi.stubGlobal("innerWidth", px);
-      render(<TerminalRail />);
-      await screen.findByTestId("terminal-host");
-      await waitFor(() => expect(termInstances[0].open).toHaveBeenCalled());
-      return {
-        handle: screen.getByLabelText("Resize agent terminal"),
-        rail: screen.getByLabelText("Agent terminal"),
-      };
-    }
-
-    /** Press ArrowLeft on `handle` until `rail` stops widening; the width it stopped at. */
-    function widenUntilBound(handle: HTMLElement, rail: HTMLElement): string {
-      let previous = "";
-      while (rail.style.width !== previous) {
-        previous = rail.style.width;
-        fireEvent.keyDown(handle, { key: "ArrowLeft" });
-      }
-      return rail.style.width;
-    }
-
-    it("narrowing it bounds the width the rail holds again, and not the stored one", async () => {
-      const { handle, rail } = await renderedAt(1280);
-      expect(widenUntilBound(handle, rail)).toBe("896px");
-      expect(localStorage.getItem("tcip.terminal_width")).toBe("896");
-
-      resizeWindowTo(900);
-      expect(rail.style.width).toBe("630px");
-      expect(handle.getAttribute("aria-valuenow")).toBe("630");
-      expect(localStorage.getItem("tcip.terminal_width")).toBe("896");
-
-      fireEvent.keyDown(handle, { key: "ArrowRight" });
-      expect(rail.style.width).toBe("622px");
-
-      resizeWindowTo(600);
-      expect(rail.style.width).toBe("420px");
-    });
-
-    it("narrowing it while the rail is minimized bounds the width it reopens at", async () => {
-      const { handle, rail } = await renderedAt(1280);
-      expect(widenUntilBound(handle, rail)).toBe("896px");
-
-      fireEvent.click(screen.getByLabelText("Minimize agent terminal"));
-      expect(screen.queryByLabelText("Agent terminal")).toBeNull();
-      resizeWindowTo(900);
-      act(() => useStore.getState().setTerminalOpen(true));
-
-      expect(screen.getByLabelText("Agent terminal").style.width).toBe("630px");
-      expect(localStorage.getItem("tcip.terminal_width")).toBe("896");
-    });
-
-    it("widening it again leaves the rail at the width it was bounded to", async () => {
-      const { handle, rail } = await renderedAt(1280);
-      widenUntilBound(handle, rail);
-      resizeWindowTo(900);
-      expect(rail.style.width).toBe("630px");
-
-      resizeWindowTo(1280);
-      expect(rail.style.width).toBe("630px");
-      expect(localStorage.getItem("tcip.terminal_width")).toBe("896");
-    });
-  });
-
   // Runs after the tests above in file order and observes what they overrode: a stubbed global
   // (unstubGlobals), a spied platform (restoreMocks) and the test-scoped clipboard.
   it("finds every global the tests before it overrode back at its value from before them", () => {
     expect((globalThis as Globals).IS_REACT_ACT_ENVIRONMENT).toBe(ACT_ENVIRONMENT);
-    expect(window.innerWidth).toBe(JSDOM_INNER_WIDTH);
     expect(navigator.platform).toBe(JSDOM_PLATFORM);
     expect("clipboard" in navigator).toBe(false);
-  });
-
-  it("leaves the width alone when no column has been painted to measure", async () => {
-    painted.columnPx = 0;
-    render(<TerminalRail />);
-    await screen.findByTestId("terminal-host");
-    await waitFor(() => expect(termInstances[0].open).toHaveBeenCalled());
-    fireEvent.keyDown(screen.getByLabelText("Resize agent terminal"), { key: "ArrowLeft" });
-    expect(screen.getByLabelText("Agent terminal").style.width).toBe("480px");
-    expect(localStorage.getItem("tcip.terminal_width")).toBeNull();
   });
 
   describe("the harness picker", () => {
@@ -581,7 +519,7 @@ describe("TerminalRail", () => {
 
     it("lists every row, an unavailable one disabled with its reason", async () => {
       vi.mocked(terminalApi.status).mockResolvedValue(MIXED);
-      render(<TerminalRail />);
+      renderPane();
       const picker = (await screen.findByLabelText("Agent harness")) as HTMLSelectElement;
       const options = Array.from(picker.options);
       expect(options.map((o) => [o.value, o.disabled])).toEqual(
@@ -598,7 +536,7 @@ describe("TerminalRail", () => {
       picker: HTMLSelectElement;
       first: MockWebSocket;
     }> {
-      render(<TerminalRail />);
+      renderPane();
       const first = await openSocket();
       const picker = (await screen.findByLabelText("Agent harness")) as HTMLSelectElement;
       expect(picker.title).toMatch(/asks the agent for its hand-off/);
@@ -639,10 +577,12 @@ describe("TerminalRail", () => {
       expect(screen.queryByText("Start")).not.toBeInTheDocument();
     });
 
-    it("a minimized rail's switch starts the chosen row once it is open again", async () => {
+    it("a closed pane's switch keeps its chosen row and starts it once the pane is open again", async () => {
       await switchedWhileRunning();
-      act(() => useStore.getState().setTerminalOpen(false));
-      act(() => useStore.getState().setTerminalOpen(true));
+      act(() => closeTerminal());
+      expect(useStore.getState().terminalPhase).toBe("handing-off");
+      expect(useStore.getState().terminalProvider).toBe(SECOND.id);
+      act(() => openTerminal());
       const reopened = await openSocket(1);
       expect(reopened.url).toContain(`/api/terminal/ws/${FIRST_ID}`);
       act(() => reopened.drop(TERMINAL_ENDED_CLOSE_CODE));
@@ -685,7 +625,7 @@ describe("TerminalRail", () => {
       const answer = Promise.withResolvers<TerminalEnd>();
       vi.mocked(terminalApi.end).mockReturnValueOnce(answer.promise);
       vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       const picker = (await screen.findByLabelText("Agent harness")) as HTMLSelectElement;
       exitAgent();
@@ -708,7 +648,7 @@ describe("TerminalRail", () => {
 
     it("choosing a row after an end only chooses what Start launches", async () => {
       vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       await screen.findByText("Start");
@@ -727,7 +667,7 @@ describe("TerminalRail", () => {
     it("launches the remembered row when the table still lists it", async () => {
       useStore.setState({ terminalProvider: SECOND.id });
       vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
-      render(<TerminalRail />);
+      renderPane();
       await waitFor(() =>
         expect(terminalApi.createSession).toHaveBeenCalledWith(
           expect.objectContaining({ provider: SECOND.id }),
@@ -740,7 +680,7 @@ describe("TerminalRail", () => {
       const [able] = MIXED.providers.filter((row) => row.kind === LAUNCHABLE);
       useStore.setState({ terminalProvider: absent.id });
       vi.mocked(terminalApi.status).mockResolvedValue(MIXED);
-      render(<TerminalRail />);
+      renderPane();
       await waitFor(() =>
         expect(terminalApi.createSession).toHaveBeenCalledWith(
           expect.objectContaining({ provider: able.id }),
@@ -752,13 +692,12 @@ describe("TerminalRail", () => {
 
   describe("ending the agent", () => {
     it("the header holds the picker, the light, Minimize and Exit in that order", async () => {
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       const labelled = Array.from(
-        screen.getByLabelText("Agent terminal").querySelectorAll("[aria-label]"),
+        screen.getByRole("region", { name: "Agent terminal" }).querySelectorAll("[aria-label]"),
       ).map((element) => element.getAttribute("aria-label"));
       expect(labelled).toEqual([
-        "Resize agent terminal",
         "Agent harness",
         "Agent connected",
         "Minimize agent terminal",
@@ -768,7 +707,7 @@ describe("TerminalRail", () => {
     });
 
     it("asks first, and Cancel leaves the agent running", async () => {
-      render(<TerminalRail />);
+      renderPane();
       const ws = await openSocket();
       fireEvent.click(screen.getByLabelText("End the agent"));
       expect(screen.getByText("End the agent?")).toBeInTheDocument();
@@ -782,7 +721,7 @@ describe("TerminalRail", () => {
 
     it("End ends the session by the person, stops the socket and offers Start", async () => {
       useStore.setState({ user: "jordan" });
-      render(<TerminalRail />);
+      renderPane();
       const ws = await openSocket();
       exitAgent();
       expect(await screen.findByText("Start")).toBeInTheDocument();
@@ -792,13 +731,13 @@ describe("TerminalRail", () => {
     });
 
     it("reopening the rail after an end creates no session", async () => {
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       await screen.findByText("Start");
 
-      act(() => useStore.getState().setTerminalOpen(false));
-      act(() => useStore.getState().setTerminalOpen(true));
+      act(() => closeTerminal());
+      act(() => openTerminal());
       expect(await screen.findByText("Start")).toBeInTheDocument();
       await act(async () => {});
       expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
@@ -809,7 +748,7 @@ describe("TerminalRail", () => {
       vi.mocked(terminalApi.createSession)
         .mockResolvedValueOnce(LAUNCH)
         .mockResolvedValueOnce(RELAUNCH);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       fireEvent.click(await screen.findByText("Start"));
@@ -824,7 +763,7 @@ describe("TerminalRail", () => {
       const gap = TERMINAL_ANSWERS.end_audit_gap;
       vi.mocked(terminalApi.end).mockRejectedValue(await thrown(gap));
       const { message, what } = gap.body.detail;
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       expect(await screen.findByText((content) => content.includes(message))).toBeInTheDocument();
@@ -839,7 +778,7 @@ describe("TerminalRail", () => {
       "an audit-gap refusal that %s stages nothing and reattaches to the session",
       async (_name, gap) => {
         vi.mocked(terminalApi.end).mockRejectedValue(await thrown(gap));
-        render(<TerminalRail />);
+        renderPane();
         await openSocket();
         exitAgent();
         expect(
@@ -855,7 +794,7 @@ describe("TerminalRail", () => {
     it("an end the backend could not carry out reattaches to the session it left running", async () => {
       const survived = TERMINAL_ANSWERS.end_survived;
       vi.mocked(terminalApi.end).mockRejectedValue(await thrown(survived));
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       expect(
@@ -870,7 +809,7 @@ describe("TerminalRail", () => {
     it("shows the agent ended and offers Start only once the end answers", async () => {
       const answer = Promise.withResolvers<TerminalEnd>();
       vi.mocked(terminalApi.end).mockReturnValueOnce(answer.promise);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       await act(async () => {});
@@ -889,7 +828,7 @@ describe("TerminalRail", () => {
         .mockReturnValueOnce(taken.promise);
       const { ended_undelivered: answered } = TERMINAL_ANSWERS;
       vi.mocked(terminalApi.end).mockResolvedValue(answered);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       for (const [count, text] of answered.undelivered.entries()) {
         act(() => useStore.getState().sendToAgentTerminal(text));
@@ -908,7 +847,7 @@ describe("TerminalRail", () => {
       const taken = Promise.withResolvers<null>();
       vi.mocked(terminalApi.submit).mockReturnValueOnce(taken.promise);
       vi.mocked(terminalApi.end).mockRejectedValue(await thrown(TERMINAL_ANSWERS.end_survived));
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       act(() => useStore.getState().sendToAgentTerminal("first"));
       await waitFor(() => expect(submitted()).toEqual([[FIRST_ID, "first"]]));
@@ -928,13 +867,13 @@ describe("TerminalRail", () => {
     it("reopening the rail while an End is unanswered creates no session", async () => {
       const answer = Promise.withResolvers<TerminalEnd>();
       vi.mocked(terminalApi.end).mockReturnValueOnce(answer.promise);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       await act(async () => {});
 
-      act(() => useStore.getState().setTerminalOpen(false));
-      act(() => useStore.getState().setTerminalOpen(true));
+      act(() => closeTerminal());
+      act(() => openTerminal());
       await screen.findByTestId("terminal-host");
       await act(async () => {});
       expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
@@ -948,7 +887,7 @@ describe("TerminalRail", () => {
     it("an end answered 404 shows the agent ended without reattaching", async () => {
       const unknown = TERMINAL_ANSWERS.end_unknown;
       vi.mocked(terminalApi.end).mockRejectedValue(await thrown(unknown));
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       expect(await screen.findByText("Start")).toBeInTheDocument();
@@ -962,7 +901,7 @@ describe("TerminalRail", () => {
     it("a socket closed as ended shows Start, and no reconnect creates a session", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        render(<TerminalRail />);
+        renderPane();
         const ws = await openSocket();
         act(() => ws.drop(TERMINAL_ENDED_CLOSE_CODE));
         expect(await screen.findByText("Start")).toBeInTheDocument();
@@ -992,7 +931,7 @@ describe("TerminalRail", () => {
       const { resumed } = first.launched;
       if (resumed.kind !== NOT_RESUMED) throw new Error("the row launch resumed");
       vi.mocked(terminalApi.createSession).mockResolvedValue(first);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       expect(said()).not.toBeInTheDocument();
       expect(screen.queryByText(resumed.why)).not.toBeInTheDocument();
@@ -1004,7 +943,7 @@ describe("TerminalRail", () => {
       const { resumed } = continued.launched;
       if (resumed.kind !== RESUMED) throw new Error("the second row launch resumed nothing");
       vi.mocked(terminalApi.createSession).mockResolvedValue(continued);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       expect(said()).not.toBeInTheDocument();
       expect(
@@ -1017,7 +956,7 @@ describe("TerminalRail", () => {
       const { resumed } = FAULT.launched;
       if (!FAULT.resume_fault || resumed.kind !== NOT_RESUMED) throw new Error("no fault");
       vi.mocked(terminalApi.createSession).mockResolvedValue(FAULT);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       expect(said()).toBeInTheDocument();
       expect(dismiss()).toBeInTheDocument();
@@ -1036,7 +975,7 @@ describe("TerminalRail", () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         vi.mocked(terminalApi.createSession).mockResolvedValue(FAULT);
-        render(<TerminalRail />);
+        renderPane();
         const ws = await openSocket();
         expect(said()).toBeInTheDocument();
         const { focus } = termInstances[0];
@@ -1051,8 +990,8 @@ describe("TerminalRail", () => {
           await vi.advanceTimersByTimeAsync(500);
         });
         await openSocket(1);
-        act(() => useStore.getState().setTerminalOpen(false));
-        act(() => useStore.getState().setTerminalOpen(true));
+        act(() => closeTerminal());
+        act(() => openTerminal());
         await openSocket(2);
         expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
         expect(said()).not.toBeInTheDocument();
@@ -1073,7 +1012,7 @@ describe("TerminalRail", () => {
       vi.mocked(terminalApi.createSession)
         .mockResolvedValueOnce(FAULT)
         .mockReturnValueOnce(next.promise);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       expect(said()).toBeInTheDocument();
       exitAgent();
@@ -1088,31 +1027,25 @@ describe("TerminalRail", () => {
       expect(faultEntries()).toEqual([expect.objectContaining({ count: 2 })]);
     });
 
-    it("states nothing for a remounted rail, its create pending or answered with no fault, the earlier fault kept listed", async () => {
-      const next = Promise.withResolvers<typeof LAUNCH>();
-      vi.mocked(terminalApi.createSession)
-        .mockResolvedValueOnce(FAULT)
-        .mockReturnValueOnce(next.promise);
-      const first = render(<TerminalRail />);
+    it("states its launch's fault again in a pane reopened on the same session, creating none", async () => {
+      vi.mocked(terminalApi.createSession).mockResolvedValue(FAULT);
+      renderPane();
       await openSocket();
       expect(said()).toBeInTheDocument();
-      first.unmount();
+      act(() => closeTerminal());
+      expect(faultEntries()).toEqual([expect.objectContaining({ key: RESUME_FAULT_KEY })]);
 
-      render(<TerminalRail />);
-      await waitFor(() => expect(terminalApi.createSession).toHaveBeenCalledTimes(2));
-      expect(said()).not.toBeInTheDocument();
-      expect(faultEntries()).toEqual([expect.objectContaining({ key: undefined })]);
-
-      await act(() => Promise.resolve(next.resolve(LAUNCH)));
+      act(() => openTerminal());
       await openSocket(1);
-      expect(said()).not.toBeInTheDocument();
-      expect(faultEntries()).toEqual([expect.objectContaining({ key: undefined })]);
+      expect(said()).toBeInTheDocument();
+      expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
+      expect(faultEntries()).toEqual([expect.objectContaining({ count: 1 })]);
     });
 
     it("states the requests the backend holds while its count is above zero", async () => {
       const [, holding, taken] = TERMINAL_ANSWERS.held;
       expect([holding.count, taken.count]).toEqual([1, 0]);
-      render(<TerminalRail />);
+      renderPane();
       const ws = await openSocket();
       served(ws, holding);
       expect(
@@ -1125,14 +1058,14 @@ describe("TerminalRail", () => {
 
   describe("control frames sent to the PTY", () => {
     it("reports the emulator's rows and columns on attach, in that order", async () => {
-      render(<TerminalRail />);
+      renderPane();
       const ws = await openSocket();
       // Rows and columns differ, so a frame that transposes them cannot still read correct.
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "resize", rows: 30, cols: 100 }));
     });
 
     it("forwards a keystroke as an input frame carrying the typed characters", async () => {
-      render(<TerminalRail />);
+      renderPane();
       const ws = await openSocket();
       termInstances[0].onData.mock.calls[0][0]("ls\r");
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "input", data: "ls\r" }));
@@ -1141,7 +1074,7 @@ describe("TerminalRail", () => {
 
   describe("staged requests", () => {
     it("submits a staged request to the session, then clears it", async () => {
-      render(<TerminalRail />);
+      renderPane();
       await waitFor(() => expect(terminalApi.createSession).toHaveBeenCalled());
 
       act(() => useStore.getState().sendToAgentTerminal("run a sweep over lr and batch size"));
@@ -1151,21 +1084,36 @@ describe("TerminalRail", () => {
       expect(useStore.getState().pendingTerminalMessages).toEqual([]);
     });
 
-    it("opens a closed rail and submits the request once its session exists", async () => {
-      useStore.getState().setTerminalOpen(false);
-      render(<TerminalRail />);
+    it("opens a closed pane and submits the request once its session exists", async () => {
+      closeTerminal();
+      renderPane();
       expect(screen.queryByTestId("terminal-host")).not.toBeInTheDocument();
 
       act(() => useStore.getState().sendToAgentTerminal("run a sweep"));
-      expect(useStore.getState().terminalOpen).toBe(true);
+      expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("open");
       await waitFor(() => expect(submitted()).toEqual([[FIRST_ID, "run a sweep"]]));
       expect(useStore.getState().pendingTerminalMessages).toEqual([]);
+      expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves an open pane open for a request sent to it, never toggling it", async () => {
+      renderPane();
+      await openSocket();
+      act(() => useStore.getState().sendToAgentTerminal("first"));
+      act(() => useStore.getState().sendToAgentTerminal("second"));
+      expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("open");
+      await waitFor(() =>
+        expect(submitted()).toEqual([
+          [FIRST_ID, "first"],
+          [FIRST_ID, "second"],
+        ]),
+      );
     });
 
     it("keeps a request staged until the backend takes it", async () => {
       const answer = Promise.withResolvers<null>();
       vi.mocked(terminalApi.submit).mockReturnValueOnce(answer.promise);
-      render(<TerminalRail />);
+      renderPane();
       act(() => useStore.getState().sendToAgentTerminal("after reopen"));
       await waitFor(() => expect(submitted()).toHaveLength(1));
       expect(useStore.getState().pendingTerminalMessages).toEqual(["after reopen"]);
@@ -1180,7 +1128,7 @@ describe("TerminalRail", () => {
       vi.mocked(terminalApi.createSession)
         .mockResolvedValueOnce(LAUNCH)
         .mockResolvedValueOnce(RELAUNCH);
-      render(<TerminalRail />);
+      renderPane();
       await openSocket();
       exitAgent();
       await screen.findByText("Start");
@@ -1194,22 +1142,19 @@ describe("TerminalRail", () => {
       await waitFor(() => expect(submitted()).toEqual(pending.map((text) => [SECOND_ID, text])));
     });
 
-    it("submits a request once to the session two overlapping creates across a reopen share", async () => {
+    it("makes one create for a pane closed and reopened while it is pending, submitting once to its session", async () => {
       const first = Promise.withResolvers<typeof LAUNCH>();
-      const second = Promise.withResolvers<typeof LAUNCH>();
-      vi.mocked(terminalApi.createSession)
-        .mockReturnValueOnce(first.promise)
-        .mockReturnValueOnce(second.promise);
-      render(<TerminalRail />);
+      vi.mocked(terminalApi.createSession).mockReturnValueOnce(first.promise);
+      renderPane();
       await waitFor(() => expect(terminalApi.createSession).toHaveBeenCalledTimes(1));
-      act(() => useStore.getState().setTerminalOpen(false));
+      act(() => closeTerminal());
       act(() => useStore.getState().sendToAgentTerminal("tab request"));
-      await waitFor(() => expect(terminalApi.createSession).toHaveBeenCalledTimes(2));
+      await screen.findByTestId("terminal-host");
+      await act(async () => {});
 
       await act(() => Promise.resolve(first.resolve(LAUNCH)));
-      expect(submitted()).toEqual([]);
-      await act(() => Promise.resolve(second.resolve(LAUNCH)));
       await waitFor(() => expect(submitted()).toEqual([[FIRST_ID, "tab request"]]));
+      expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1217,7 +1162,7 @@ describe("TerminalRail", () => {
     it("reconnects with backoff, keeping the same session for an ordinary drop", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        render(<TerminalRail />);
+        renderPane();
         const first = await openSocket();
         first.drop(1006);
         await act(async () => {
@@ -1233,7 +1178,7 @@ describe("TerminalRail", () => {
     it("retries the same session after a close before open, creating none", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        render(<TerminalRail />);
+        renderPane();
         await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
         MockWebSocket.instances[0].drop(1006); // never opened: the backend was unreachable
 

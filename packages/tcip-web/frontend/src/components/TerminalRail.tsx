@@ -1,65 +1,54 @@
 /**
- * The agent rail: a real agent harness from the backend's provider table, embedded. An
+ * The agent terminal's pane: a real agent harness from the backend's provider table, embedded. An
  * xterm.js terminal attached over WebSocket to a server-side PTY running the harness in the
  * workspace, so the breeder talks to the agent the platform is designed around with no
  * translation layer. The terminal is recolored to the field-station palette via the ANSI
- * theme; the harness's own layout is untouched. Staged requests are submitted to the session for
- * its agent, and choosing another harness while an agent runs waits for that agent's hand-off
- * before the chosen one starts. Under the header the rail shows in place the notice a launch that
- * met a resume fault raised, while that launch's agent runs, and, while any are held, how many
- * requests the backend holds for the agent.
+ * theme; the harness's own layout is untouched. The session, its staged requests, its End and a
+ * switch of harness belong to the store's session controller and outlive the pane, which only
+ * attaches its socket and emulator to the held session while it is mounted. Under the header the
+ * pane shows in place the notice a launch that met a resume fault raised, while that launch's
+ * agent runs, and, while any are held, how many requests the backend holds for the agent.
  */
 
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 
-import { committedOf, messageOf, StructuredRefusalError } from "@/api/http";
 import { terminalApi, terminalWsUrl } from "@/api/terminal";
 import {
-  ENDED,
   TERMINAL_ENDED_CLOSE_CODE,
-  type HandOffAnswer,
   type ProviderStatus,
-  type TerminalEnd,
   type TerminalFrame,
   type TerminalServedFrame,
   type TerminalStatus,
 } from "@/api/types.generated";
 import { NotificationItem } from "@/components/Notifications";
 import { AGENT_NAME } from "@/lib/agentName";
-import {
-  createReconnectingSocket,
-  jsonFrameHandlers,
-  type ReconnectingSocket,
-} from "@/lib/reconnectingSocket";
-import { tell } from "@/lib/tell";
+import { minimizePane, paneState, TERMINAL } from "@/lib/dock";
+import { createReconnectingSocket, jsonFrameHandlers } from "@/lib/reconnectingSocket";
 import { useStore } from "@/store";
 import { selectStanding } from "@/store/slices/notifications";
-import type { TerminalPhase } from "@/store/slices/terminalOpen";
+import { RESUME_FAULT_KEY, running, type TerminalPhase } from "@/store/slices/panes";
+import { selectAnnotatorNamed } from "@/store/slices/user";
 
-const MIN_WIDTH = 320;
-const DEFAULT_WIDTH = 480;
-const WIDTH_KEY = "tcip.terminal_width";
-
-/** What the rail was answered about the providers: nothing yet, the sentence saying the backend
+/** What the pane was answered about the providers: nothing yet, the sentence saying the backend
  * could not be asked, or the backend's status. */
 type Asked =
   | { kind: "unasked" }
   | { kind: "unreachable"; why: string }
   | { kind: "answered"; status: TerminalStatus };
 
-/** The row the rail launches: the remembered one if the table lists it and it can launch,
+/** The row the terminal launches: the remembered one if the table lists it and it can launch,
  * else the first row that can launch, else the first row. */
 function chooseRow(rows: ProviderStatus[], remembered: string | null): ProviderStatus | null {
   const launchable = rows.filter((row) => row.kind === "launchable");
   return launchable.find((row) => row.id === remembered) ?? launchable[0] ?? rows[0] ?? null;
 }
 
-/** What the harness picker says it does in each phase of the rail's agent. */
+/** What the harness picker says it does in each phase of the terminal's agent. */
 const PICKER_TITLE: Record<TerminalPhase, string> = {
   live: "The agent harness this terminal runs; choosing another asks the agent for its hand-off, then starts the chosen one",
   "handing-off":
@@ -68,45 +57,10 @@ const PICKER_TITLE: Record<TerminalPhase, string> = {
   ended: "The agent harness Start launches",
 };
 
-/** Whether the rail's agent is running in `phase`: live, or handing off before a switch. */
-function running(phase: TerminalPhase): boolean {
-  return phase === "live" || phase === "handing-off";
-}
-
-/** What the rail tells the person when a launch met a resume fault. */
-const RESUME_FAULT_SAID = "The last conversation could not be continued, so this is a new one.";
-
-/** The key the notice of the held launch's resume fault stands on until that launch ends. */
-const RESUME_FAULT_KEY = "terminal-resume-fault";
-
 /** The backend's count of the requests it holds, in words for the person. */
 function heldSaid(count: number): string {
   const requests = count === 1 ? "1 request" : `${count} requests`;
   return `The backend holds ${requests} until the agent accepts input.`;
-}
-
-function clampWidth(px: number): number {
-  const max = Math.max(MIN_WIDTH, Math.round(window.innerWidth * 0.7));
-  return Math.max(MIN_WIDTH, Math.min(Math.round(px), max));
-}
-
-function persistWidth(px: number) {
-  try {
-    localStorage.setItem(WIDTH_KEY, String(px));
-  } catch {
-    /* width just won't persist */
-  }
-}
-
-/**
- * The width in CSS pixels of one terminal column, measured off the screen xterm has painted
- * into `host` at `cols` columns; null while nothing is painted, when no step is known.
- */
-function columnWidth(host: HTMLElement | null, cols: number): number | null {
-  const screen = host?.querySelector(".xterm-screen");
-  if (!screen || cols <= 0) return null;
-  const px = screen.getBoundingClientRect().width / cols;
-  return px > 0 ? px : null;
 }
 
 /**
@@ -140,155 +94,44 @@ const FIELD_STATION_THEME = {
   brightWhite: "#FFFFFF",
 };
 
+/** The terminal's pane: the terminal once the person's name is committed, and until then the
+ *  sentence saying it starts then, launching nothing. */
+export function TerminalPane() {
+  const named = useStore(selectAnnotatorNamed);
+  if (named) return <TerminalRail />;
+  return (
+    <p className="p-4 text-[13px] text-tcip-muted">
+      The agent terminal starts once you enter your name.
+    </p>
+  );
+}
+
 export function TerminalRail() {
-  const open = useStore((s) => s.terminalOpen);
-  const setOpen = useStore((s) => s.setTerminalOpen);
   // What the backend answered, and the row chosen from its providers, whose own reason says why
   // it cannot launch.
   const [asked, setAsked] = useState<Asked>({ kind: "unasked" });
   const selected = useStore((s) => s.terminalProvider);
   const row = asked.kind === "answered" ? chooseRow(asked.status.providers, selected) : null;
-  const [error, setError] = useState<string | null>(null);
+  const error = useStore((s) => s.terminalError);
   // Live PTY link state, surfaced as a header dot (green = attached, amber = (re)connecting).
   const [conn, setConn] = useState<"connecting" | "open" | "reconnecting">("connecting");
-  // Callbacks read the phase through useStore.getState(), so it is fresh outside a render.
   const phase = useStore((s) => s.terminalPhase);
-  const setPhase = useStore((s) => s.setTerminalPhase);
+  const session = useStore((s) => s.terminalSession);
+  const shown = useStore((s) => paneState(s.dockModel, TERMINAL) === "open");
   const [confirmingExit, setConfirmingExit] = useState(false);
   // Whether the held launch's resume fault stands, and how many requests the backend holds for its
   // agent, as the session's socket last said.
   const resumeFault = useStore((s) => selectStanding(RESUME_FAULT_KEY)(s) !== null);
   const [held, setHeld] = useState(0);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const sessionRef = useRef<string | null>(null);
-  const socketRef = useRef<ReconnectingSocket | null>(null);
   const termRef = useRef<Terminal | null>(null);
-  // The submit loop under way, which an End lets settle before it asks the backend.
-  const submissionRef = useRef<Promise<void> | null>(null);
   const pendingMessages = useStore((s) => s.pendingTerminalMessages);
 
-  // Submit staged requests, oldest first, to the live session, each leaving the staging once the
-  // backend admitted it; the backend holds them until the agent can take input.
-  const submitStaged = useCallback(() => {
-    const id = sessionRef.current;
-    if (!id || submissionRef.current) return;
-    submissionRef.current = (async () => {
-      try {
-        for (;;) {
-          const [next] = useStore.getState().pendingTerminalMessages;
-          const { terminalPhase } = useStore.getState();
-          if (next === undefined || sessionRef.current !== id || terminalPhase !== "live") break;
-          await terminalApi.submit(id, { text: next });
-          useStore.getState().dropAdmittedTerminalMessages(1);
-        }
-      } catch (e) {
-        setError(messageOf(e));
-      }
-    })().finally(() => {
-      submissionRef.current = null;
-    });
-  }, []);
-
-  /** Stop the socket and forget the session and what its launch answered, its resume fault's
-   *  notice staying listed in the area, so the socket's next start launches an agent. */
-  const detach = useCallback(() => {
-    socketRef.current?.stop();
-    sessionRef.current = null;
-    useStore.getState().releaseNotification(RESUME_FAULT_KEY);
-    setHeld(0);
-  }, []);
-
-  // An unmount forgets the session, so its resume fault stands no longer; a minimize does not.
-  useEffect(() => () => useStore.getState().releaseNotification(RESUME_FAULT_KEY), []);
-
-  /** Show that the agent ended: detached, and only Start launches another. */
-  const showEnded = useCallback(() => {
-    detach();
-    setPhase("ended");
-  }, [detach, setPhase]);
-
-  /** Run again in `phase`: the socket runs on the session it holds, or through its own create
-   *  when none, and the staged requests are submitted to that session. */
-  const resume = useCallback(
-    (phase: TerminalPhase) => {
-      setPhase(phase);
-      socketRef.current?.start();
-      submitStaged();
-    },
-    [setPhase, submitStaged],
-  );
-
-  /** Launch the chosen row through the socket's own create, the ended agent's screen cleared
-   *  while the launch is made. */
-  const start = useCallback(() => {
-    termRef.current?.reset();
-    resume("live");
-  }, [resume]);
-
-  /** Start the row a switch chose, the agent it switched from having ended. */
-  const switchToChosen = useCallback(() => {
-    detach();
-    start();
-  }, [detach, start]);
-
-  const [width, setWidth] = useState<number>(() => {
-    try {
-      const v = parseInt(localStorage.getItem(WIDTH_KEY) ?? "", 10);
-      return Number.isFinite(v) ? clampWidth(v) : DEFAULT_WIDTH;
-    } catch {
-      return DEFAULT_WIDTH;
-    }
-  });
-
-  // The window narrowing bounds the held width again; the stored width stays the person's own.
-  useEffect(() => {
-    const onResize = () => setWidth(clampWidth);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  const [dragging, setDragging] = useState(false);
-
-  // A drag's listeners are installed again in the commit of each width it sets, so its release
-  // persists the width on screen.
-  useLayoutEffect(() => {
-    if (!dragging) return;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    // Rail is docked right, so its width grows as the pointer moves left.
-    const onMove = (ev: MouseEvent) => setWidth(clampWidth(window.innerWidth - ev.clientX));
-    const onUp = () => {
-      setDragging(false);
-      persistWidth(width);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [dragging, width]);
-
-  function startResize(e: React.MouseEvent) {
-    e.preventDefault();
-    setDragging(true);
-  }
-
-  /** Arrow keys on the handle resize by one terminal column; left widens, since the rail is docked right. */
-  function resizeByKey(e: React.KeyboardEvent) {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    const step = columnWidth(hostRef.current, termRef.current?.cols ?? 0);
-    if (step === null) return;
-    e.preventDefault();
-    const next = clampWidth(width + (e.key === "ArrowLeft" ? step : -step));
-    setWidth(next);
-    persistWidth(next);
-  }
+  // A session let go of holds nothing for its agent.
+  useEffect(() => setHeld(0), [session]);
 
   useEffect(() => {
-    if (!open || asked.kind !== "unasked") return;
+    if (asked.kind !== "unasked") return;
     terminalApi
       .status()
       .then((status) => setAsked({ kind: "answered", status }))
@@ -299,12 +142,12 @@ export function TerminalRail() {
           why: "Couldn't reach the TCIP backend. Is it running? Retry once it's up.",
         }),
       );
-  }, [open, asked]);
+  }, [asked]);
 
-  // Terminal lifecycle: build xterm, attach the PTY WebSocket while a chosen row can launch, wire
-  // input and resize. Closing the rail drops the socket; the session survives and reopening replays.
+  // Build xterm and attach its socket to the held session while a chosen row can launch; the pane
+  // going drops the socket, and the session survives for the next attach's replay.
   useEffect(() => {
-    if (!open || asked.kind !== "answered" || !hostRef.current) return;
+    if (asked.kind !== "answered" || !hostRef.current) return;
     const rows = asked.status.providers;
     if (chooseRow(rows, useStore.getState().terminalProvider)?.kind !== "launchable") return;
     setConn("connecting");
@@ -344,7 +187,7 @@ export function TerminalRail() {
         .catch(() => {});
     };
     // Window-level: xterm finalizes drags via window listeners, so a release outside
-    // the rail still completes the selection; a host listener would miss the copy.
+    // the pane still completes the selection; a host listener would miss the copy.
     const onWindowMouseUp = () => {
       if (term.hasSelection()) copySelection();
     };
@@ -393,38 +236,24 @@ export function TerminalRail() {
     window.addEventListener("mouseup", onWindowMouseUp);
 
     // The URL provider re-checks closedByClient after the await, so a torn-down effect
-    // (rail toggled, StrictMode remount) cannot attach a fresh socket to a disposed terminal.
+    // (pane closed, StrictMode remount) cannot attach a fresh socket to a disposed terminal.
     let closedByClient = false;
     // Replays handed to the emulator and not yet drawn: it answers the program's queries in
     // them, which no program is waiting on, so nothing it emits meanwhile is sent.
     let replaysDrawing = 0;
     const socket = createReconnectingSocket({
       url: async () => {
-        try {
-          if (!sessionRef.current) {
-            const created = await terminalApi.createSession({
-              // The choice as it stands at the create, read like phase in callbacks.
-              provider: chooseRow(rows, useStore.getState().terminalProvider)!.id,
-              rows: term.rows,
-              cols: term.cols,
-              user: useStore.getState().user,
-            });
-            if (closedByClient) throw new Error("terminal rail unmounted mid-connect");
-            sessionRef.current = created.session_id;
-            if (created.resume_fault) {
-              tell("notice", "warning", RESUME_FAULT_SAID, AGENT_NAME, RESUME_FAULT_KEY);
-            }
-            submitStaged();
-          }
-        } catch (e) {
-          setError(messageOf(e));
-          throw e;
-        }
-        if (closedByClient) throw new Error("terminal rail unmounted mid-connect");
-        return terminalWsUrl(sessionRef.current);
+        const id = await useStore.getState().terminalSessionFor({
+          // The choice as it stands at the create, read like the phase in callbacks.
+          provider: chooseRow(rows, useStore.getState().terminalProvider)!.id,
+          rows: term.rows,
+          cols: term.cols,
+        });
+        if (closedByClient) throw new Error("terminal pane unmounted mid-connect");
+        return terminalWsUrl(id);
       },
       onOpen: () => {
-        setError(null);
+        useStore.getState().setTerminalError(null);
         setConn("open");
         term.reset(); // the scrollback repaints the screen from scratch
         sendSize();
@@ -443,15 +272,13 @@ export function TerminalRail() {
       // other close retries.
       onClose: (ev) => {
         if (ev.code !== TERMINAL_ENDED_CLOSE_CODE) setConn("reconnecting");
-        else if (useStore.getState().terminalPhase === "handing-off") switchToChosen();
-        else showEnded();
+        else useStore.getState().terminalClosedAsEnded();
       },
     });
 
     const send = (payload: TerminalFrame) => socket.send(JSON.stringify(payload));
     const sendSize = () => send({ type: "resize", rows: term.rows, cols: term.cols });
-    socketRef.current = socket;
-    if (running(useStore.getState().terminalPhase)) socket.start();
+    useStore.getState().attachTerminalSocket(socket);
 
     const dataSub = term.onData((data) => {
       if (replaysDrawing === 0) send({ type: "input", data });
@@ -468,8 +295,8 @@ export function TerminalRail() {
 
     return () => {
       closedByClient = true;
+      useStore.getState().detachTerminalSocket(socket);
       socket.stop();
-      socketRef.current = null;
       observer.disconnect();
       host.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("mouseup", onWindowMouseUp);
@@ -478,77 +305,25 @@ export function TerminalRail() {
       term.dispose();
       termRef.current = null;
     };
-  }, [open, asked, submitStaged, showEnded, switchToChosen]);
+  }, [asked]);
+
+  // The pane shown again from its strip takes the keyboard to the terminal.
+  useEffect(() => {
+    if (shown) termRef.current?.focus();
+  }, [shown]);
 
   useEffect(() => {
-    if (pendingMessages.length) submitStaged();
-  }, [pendingMessages, submitStaged]);
+    if (pendingMessages.length) useStore.getState().submitStagedTerminalMessages();
+  }, [pendingMessages]);
 
-  /** End the running session's agent by the person at once: the socket stops and the submit loop
-   *  settles before the end is asked; once it answers, the requests the agent was never given are
-   *  staged ahead of the others and the rail shows that it ended, or, during a switch, starts the
-   *  chosen row. The socket reattaches to the session in the phase it had when the backend did
-   *  not end it. */
-  async function endAgent() {
-    const id = sessionRef.current;
-    const was = useStore.getState().terminalPhase;
-    if (!id || !running(was)) return;
-    setPhase("ending");
-    socketRef.current?.stop();
-    await submissionRef.current;
-    let answer: TerminalEnd | null = null;
-    try {
-      answer = await terminalApi.end(id, { user: useStore.getState().user });
-    } catch (e) {
-      // A 404 says the backend no longer holds the session: it already ended, answering nothing.
-      if (!(e instanceof StructuredRefusalError && e.status === 404)) {
-        setError(messageOf(e));
-        answer = committedOf<TerminalEnd>(e);
-        if (answer === null) {
-          resume(was);
-          return;
-        }
-      }
-    }
-    const closesSwitch = was === "handing-off";
-    settleEnd(answer, closesSwitch);
-    if (!closesSwitch) showEnded();
+  /** Launch the chosen row through the socket's own create, the ended agent's screen cleared
+   *  while the launch is made. */
+  function start() {
+    termRef.current?.reset();
+    useStore.getState().startTerminal();
   }
 
-  /** Stage the requests an ended session's agent was never given, when its end answered them,
-   *  ahead of the others, then start the chosen row when the end closes a switch. */
-  function settleEnd(ended: TerminalEnd | null, closesSwitch: boolean) {
-    if (ended !== null) useStore.getState().restageTerminalMessages(ended.undelivered);
-    if (closesSwitch) switchToChosen();
-  }
-
-  /** Remember the chosen row at once when the rail holds no agent; while one is live, also ask
-   *  it for its hand-off, the session's end then starting the chosen row. A session the backend
-   *  ended at once starts it now; a refused hand-off chooses the row it ran again. */
-  async function choose(provider: string) {
-    const id = sessionRef.current;
-    const ran = row?.id;
-    const { setTerminalProvider, terminalPhase, user } = useStore.getState();
-    if (!id) setTerminalProvider(provider);
-    if (!id || !ran || terminalPhase !== "live") return;
-    setTerminalProvider(provider);
-    setPhase("handing-off");
-    let answer: HandOffAnswer;
-    try {
-      answer = await terminalApi.handOff(id, { user });
-    } catch (e) {
-      setError(messageOf(e));
-      setTerminalProvider(ran);
-      setPhase("live");
-      return;
-    }
-    // An End or the socket's ended close may have closed the switch while the answer was awaited.
-    if (answer.kind === ENDED) {
-      settleEnd(answer.end, useStore.getState().terminalPhase === "handing-off");
-    }
-  }
-
-  /** Why the rail runs no agent, in words for the person, and Retry, which asks the backend again. */
+  /** Why the pane runs no agent, in words for the person, and Retry, which asks the backend again. */
   const refused = (why: string) => (
     <div className="p-4 flex flex-col gap-3">
       <p className="text-[13px] text-tcip-muted">{why}</p>
@@ -558,35 +333,8 @@ export function TerminalRail() {
     </div>
   );
 
-  if (!open) return null;
-
   return (
-    <aside
-      style={{ width }}
-      className="relative shrink-0 flex flex-col border-l border-tcip-border bg-tcip-panel"
-      aria-label="Agent terminal"
-    >
-      {/* Drag the left edge or press the arrow keys on it to resize; width persists. */}
-      <div
-        onMouseDown={startResize}
-        role="presentation"
-        className="absolute left-0 top-0 bottom-0 -ml-1 w-1.5 z-10 cursor-col-resize hover:bg-tcip-accent/40"
-      >
-        {/* A focusable separator is ARIA's window splitter; jsx-a11y reads the role as static. */}
-        {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
-        <div
-          role="separator"
-          tabIndex={0}
-          aria-orientation="vertical"
-          aria-label="Resize agent terminal"
-          aria-valuenow={width}
-          aria-valuemin={MIN_WIDTH}
-          title="Drag, or press the arrow keys, to resize by one terminal column"
-          onKeyDown={resizeByKey}
-          className="h-full w-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70"
-        />
-        {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
-      </div>
+    <section className="flex h-full flex-col bg-tcip-panel" aria-label="Agent terminal">
       <div className="h-9 shrink-0 flex items-center justify-between px-3 border-b border-tcip-border bg-tcip-panel">
         <div className="flex items-center gap-2">
           <span className="text-[12px] font-medium text-tcip-muted">{AGENT_NAME}</span>
@@ -596,7 +344,9 @@ export function TerminalRail() {
               title={PICKER_TITLE[phase]}
               disabled={phase === "ending" || phase === "handing-off"}
               value={row?.id ?? ""}
-              onChange={(e) => void choose(e.target.value)}
+              onChange={(e) =>
+                void useStore.getState().chooseTerminalProvider(e.target.value, row?.id)
+              }
               className="h-6 max-w-[11rem] rounded border border-tcip-border bg-tcip-panel px-1 text-[13px] text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70 disabled:opacity-40"
             >
               {asked.status.providers.map((r) => (
@@ -629,9 +379,9 @@ export function TerminalRail() {
         </div>
         <div className="flex items-center gap-1">
           <button
-            onClick={() => setOpen(false)}
+            onClick={() => minimizePane(useStore.getState().dockModel, TERMINAL)}
             aria-label="Minimize agent terminal"
-            title="Minimize (the agent keeps running); reopen from the agent button in the top bar"
+            title="Minimize (the agent keeps running); reopen from its tab on the right edge or the agent button in the top bar"
             className="grid h-6 w-6 place-items-center rounded text-tcip-muted transition-colors hover:bg-tcip-hover hover:text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70"
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
@@ -644,7 +394,7 @@ export function TerminalRail() {
               <button
                 onClick={() => {
                   setConfirmingExit(false);
-                  void endAgent();
+                  void useStore.getState().endTerminal();
                 }}
                 className="tcip-btn-danger h-6 px-2 text-[12px]"
               >
@@ -702,27 +452,25 @@ export function TerminalRail() {
       ) : row?.kind === "unlaunchable" ? (
         refused(row.why)
       ) : (
-        <>
-          <div className="flex-1 min-h-0 relative">
-            <div ref={hostRef} data-testid="terminal-host" className="absolute inset-0 p-2" />
-            {phase === "ended" && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-tcip-panel/90 p-4">
-                <p className="text-[13px] text-tcip-muted">
-                  The agent ended. Start launches an agent on the chosen harness.
-                </p>
-                <button className="tcip-btn-primary" onClick={start}>
-                  Start
-                </button>
-              </div>
-            )}
-            {error && (
-              <div className="absolute bottom-2 left-2 right-2 text-[13px] tcip-problem bg-tcip-panel/90 border border-tcip-border rounded p-2">
-                {error}
-              </div>
-            )}
-          </div>
-        </>
+        <div className="flex-1 min-h-0 relative">
+          <div ref={hostRef} data-testid="terminal-host" className="absolute inset-0 p-2" />
+          {phase === "ended" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-tcip-panel/90 p-4">
+              <p className="text-[13px] text-tcip-muted">
+                The agent ended. Start launches an agent on the chosen harness.
+              </p>
+              <button className="tcip-btn-primary" onClick={start}>
+                Start
+              </button>
+            </div>
+          )}
+          {error && (
+            <div className="absolute bottom-2 left-2 right-2 text-[13px] tcip-problem bg-tcip-panel/90 border border-tcip-border rounded p-2">
+              {error}
+            </div>
+          )}
+        </div>
       )}
-    </aside>
+    </section>
   );
 }
