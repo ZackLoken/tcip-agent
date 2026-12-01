@@ -99,7 +99,7 @@ import {
 } from "@/lib/symbology";
 import { tell } from "@/lib/tell";
 import { nextMode } from "@/lib/toolMode";
-import { fitView, type HostSize, zoomToRect } from "@/lib/viewGeometry";
+import { zoomToRect } from "@/lib/viewGeometry";
 import { useStore } from "@/store";
 import { declaredClient, UNDECLARED_ACTOR } from "@/store/slices/agentActivity";
 import {
@@ -268,8 +268,9 @@ export function AnnotateTab() {
   usePrefetchAdjacentImages(displayPixels, composite.bands, composite.stretch);
 
   const [baseFacts, setBaseFacts] = useState<LoadedImage | null>(null);
-  // The stage's own measurement of the canvas host; null while it has at most one pixel on a side.
-  const [host, setHost] = useState<HostSize | null>(null);
+  const host = useStore((s) => s.canvasHost);
+  const setHost = useStore((s) => s.setCanvasHost);
+  useEffect(() => () => setHost(null), [setHost]);
   const regions = useRegionServes({
     imagePath: inView ? imgPath : null,
     imgW,
@@ -280,25 +281,6 @@ export function AnnotateTab() {
     baseFacts,
     composite,
   });
-
-  function viewportRect(): [number, number, number, number] | null {
-    if (!host) return null;
-    const vp = computeViewport(view, host, imgW, imgH);
-    return vp ? [vp.x, vp.y, vp.w, vp.h] : null;
-  }
-  // Fit is offered only while the view holds less than the whole image.
-  const viewRect = viewportRect();
-  const viewIsRegion =
-    !!viewRect &&
-    (viewRect[0] > 0 ||
-      viewRect[1] > 0 ||
-      viewRect[0] + viewRect[2] < imgW ||
-      viewRect[1] + viewRect[3] < imgH);
-
-  function fit() {
-    if (!host || imgW <= 0 || imgH <= 0) return;
-    setView(fitView(host, imgW, imgH));
-  }
 
   // ── Proposals: the selected bucket's and every staging of the image, paired and decided
   // server-side, each carrying its bucket ──
@@ -2062,8 +2044,9 @@ export function AnnotateTab() {
           </CanvasStage>
 
           {/* Below the toolbar's menus, which drop over the canvas, and above the Legend pill:
-            the canvas's entries, then the Subjects pane, which scrolls inside what is left. */}
-          <div className="pointer-events-none absolute top-12 right-3 bottom-14 left-3 z-10 flex flex-col items-start gap-2">
+            the canvas's entries, then the Subjects pane, which scrolls inside what is left. DOM
+            order follows the reading order, top-left before the Legend at bottom-left. */}
+          <div className="pointer-events-none absolute top-3 right-3 bottom-14 left-3 z-10 flex flex-col items-start gap-2">
             <div className="pointer-events-auto flex flex-col gap-1 self-stretch rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
               <NotificationItem
                 placement="in place"
@@ -2082,18 +2065,6 @@ export function AnnotateTab() {
             </div>
             <SubjectsPane focused={focused} />
           </div>
-
-          {/* Floating canvas chrome, DOM order following the reading order (top-left, top-right,
-            bottom-left, bottom-right) so tab order matches what a sighted user reads first. */}
-          <button
-            type="button"
-            onClick={fit}
-            disabled={!viewIsRegion}
-            title="Fit the whole image"
-            className="absolute top-3 left-3 z-20 rounded-full border border-tcip-border bg-tcip-panel/90 px-2.5 py-1 text-tcip-muted backdrop-blur-sm hover:border-tcip-border-hover hover:text-tcip-fg disabled:opacity-40 disabled:hover:border-tcip-border disabled:hover:text-tcip-muted"
-          >
-            Fit
-          </button>
 
           <AnnotateLegend reviewing={reviewing} />
         </div>

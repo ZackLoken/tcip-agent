@@ -6,11 +6,12 @@
  * Complete control and Help.
  */
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { EnginePrompt } from "@/components/annotate/EnginePrompt";
 import { ReviewQueueLaunch } from "@/components/annotate/ReviewQueueLaunch";
 import { BandPicker } from "@/components/BandPicker";
+import { MenuButton, MenuItem } from "@/components/MenuButton";
 import { Stepper } from "@/components/Stepper";
 import { unended } from "@/hooks/jobPoll";
 import { useImageNav } from "@/hooks/useImageNav";
@@ -27,81 +28,6 @@ import { currentImage } from "@/lib/paths";
 import { useStore } from "@/store";
 import { labelsRefusal } from "@/store/slices/canvas";
 import { isFinished, type AnnotateView, type SubjectState } from "@/store/types";
-
-/** A button that drops a menu beneath itself; the menu closes on any click outside it. */
-function MenuButton({
-  label,
-  pressed,
-  children,
-}: {
-  label: string;
-  pressed?: boolean;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className={`flex h-[30px] items-center gap-2 rounded border px-2.5 font-semibold transition-colors ${
-          open || pressed
-            ? "border-tcip-border bg-tcip-hover text-tcip-fg"
-            : "border-tcip-border bg-tcip-bg text-tcip-muted hover:border-tcip-border-hover hover:text-tcip-fg"
-        }`}
-      >
-        {label}
-      </button>
-      {open && (
-        <>
-          <div role="presentation" className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div
-            role="menu"
-            className="absolute left-0 top-full z-20 mt-1 min-w-44 rounded-md border border-tcip-border bg-tcip-panel py-1 shadow-lg"
-          >
-            {children(() => setOpen(false))}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** One menu row: a tool that stays pressed, or an action that closes the menu. */
-function MenuItem({
-  label,
-  onClick,
-  pressed,
-  disabled,
-  title,
-}: {
-  label: string;
-  onClick: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role={pressed === undefined ? "menuitem" : "menuitemcheckbox"}
-      aria-checked={pressed}
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-tcip-fg hover:bg-tcip-hover disabled:opacity-40 disabled:hover:bg-transparent"
-    >
-      {pressed !== undefined && (
-        <span
-          className={`h-2 w-2 rounded-full ${pressed ? "bg-tcip-accent" : "bg-tcip-border"}`}
-          aria-hidden
-        />
-      )}
-      {label}
-    </button>
-  );
-}
 
 const MODE_ICONS = {
   point: (

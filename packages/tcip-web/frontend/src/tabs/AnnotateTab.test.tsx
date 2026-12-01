@@ -1620,17 +1620,49 @@ describe("AnnotateTab host size", () => {
     );
   });
 
-  it("fits the image to the size the stage reports", async () => {
-    await mountInHost(SMALLER);
-    act(() => useStore.getState().setView({ scale: 2, offset_x: 0, offset_y: 0 }));
-    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+  it("sets the view from the status line's zoom menu: Fit, Fit width, Fit height and a scale, with no Fit on the canvas", async () => {
+    useStore.getState().setActiveTab("annotate");
+    stage.size = SMALLER;
+    useStore.getState().setView({ scale: 2, offset_x: 0, offset_y: 0 });
+    render(
+      <>
+        <AnnotateTab />
+        <StatusBar />
+      </>,
+    );
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(screen.queryByRole("button", { name: "Fit" })).toBeNull();
+    const view = () => useStore.getState().gui.view;
+    const choose = (entry: string) => {
+      fireEvent.click(screen.getByRole("button", { name: /^Zoom: \d+%$/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: entry }));
+    };
 
-    const scale = Math.min(SMALLER.w / IMG_W, SMALLER.h / IMG_H);
-    expect(useStore.getState().gui.view).toEqual({
-      scale,
-      offset_x: (SMALLER.w - IMG_W * scale) / 2,
-      offset_y: (SMALLER.h - IMG_H * scale) / 2,
+    choose("Fit");
+    const fit = Math.min(SMALLER.w / IMG_W, SMALLER.h / IMG_H);
+    expect(view()).toEqual({
+      scale: fit,
+      offset_x: (SMALLER.w - IMG_W * fit) / 2,
+      offset_y: (SMALLER.h - IMG_H * fit) / 2,
     });
+    expect(screen.getByRole("button", { name: /^Zoom: / })).toHaveTextContent(
+      `Zoom: ${(fit * 100).toFixed(0)}%`,
+    );
+
+    choose("Fit width");
+    expect(view().scale).toBe(SMALLER.w / IMG_W);
+    expect(view().offset_x).toBe(0);
+    expect(view().offset_y + (IMG_H * view().scale) / 2).toBeCloseTo(SMALLER.h / 2);
+
+    choose("Fit height");
+    expect(view().scale).toBe(SMALLER.h / IMG_H);
+    expect(view().offset_y).toBe(0);
+
+    choose("200%");
+    expect(view().scale).toBe(2);
+    expect((SMALLER.w / 2 - view().offset_x) / 2).toBeCloseTo(IMG_W / 2);
+    expect((SMALLER.h / 2 - view().offset_y) / 2).toBeCloseTo(IMG_H / 2);
   });
 
   it("pushes the viewport the stage's size shows to the agent", async () => {

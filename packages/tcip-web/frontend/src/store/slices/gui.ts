@@ -15,6 +15,7 @@ import {
   saveDatasetUi,
 } from "@/lib/datasetUiState";
 import type { ReviewItem } from "@/lib/reviewItems";
+import type { HostSize } from "@/lib/viewGeometry";
 import type { AppState } from "@/store/appState";
 import {
   type AnnotationRef,
@@ -114,6 +115,9 @@ export interface GuiSlice {
   helpOpen: boolean;
   /** Whether the Annotate canvas's Subjects pane shows its body; held by this page only. */
   subjectsPaneOpen: boolean;
+  /** The Annotate canvas stage's own measurement of its host; null while none is mounted or it
+   *  has at most one pixel on a side. */
+  canvasHost: HostSize | null;
 
   patchGui: (partial: Partial<GuiState>) => void;
   /** Clear the dataset selection, returning the GUI to the project front door. */
@@ -151,6 +155,7 @@ export interface GuiSlice {
   setColorBy: (colorBy: ColorBy) => void;
   setHelpOpen: (open: boolean) => void;
   setSubjectsPaneOpen: (open: boolean) => void;
+  setCanvasHost: (host: HostSize | null) => void;
 }
 
 export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, get) => ({
@@ -163,6 +168,7 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   colorBy: "attribute",
   helpOpen: false,
   subjectsPaneOpen: true,
+  canvasHost: null,
 
   patchGui: (partial) => set((s) => ({ gui: { ...s.gui, ...partial } })),
   clearDataset: () => set((s) => ({ gui: holding(s.gui, null, null) })),
@@ -300,4 +306,5 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   setColorBy: (colorBy) => set({ colorBy }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
   setSubjectsPaneOpen: (subjectsPaneOpen) => set({ subjectsPaneOpen }),
+  setCanvasHost: (canvasHost) => set({ canvasHost }),
 });
