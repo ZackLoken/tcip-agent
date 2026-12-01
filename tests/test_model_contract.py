@@ -15,6 +15,7 @@ import pytest
 
 if TYPE_CHECKING:
     from torch import Tensor
+    from torch.nn import Module
 
     from tcip_mcp.pipelines.model_build import SourceLayout
     from tcip_mcp.pipelines.schemas import ModelSourceSchema
@@ -22,10 +23,12 @@ if TYPE_CHECKING:
 torch = pytest.importorskip("torch")
 pytest.importorskip("torchvision")
 
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose  # noqa: E402
 from tcip_mcp.pipelines.model_build import build_from_model_source  # noqa: E402
 from tcip_mcp.pipelines.model_contract import (  # noqa: E402
     check_model_contract,
     overfit_check,
+    synth_batch,
 )
 from tcip_mcp.pipelines.schemas import (  # noqa: E402
     TrainGeometry,
@@ -37,6 +40,25 @@ from tests._training_values import overfit_optimizer  # noqa: E402
 # What the smokes below synthesize their batch at, the shape a run resolves for itself.
 CLS_DIMS = {"in_chans": 3, "num_classes": 2, "img_size": (64, 64)}
 DET_DIMS = {"in_chans": 3, "num_classes": 1, "img_size": (64, 64)}
+CUSTOM_TASK = "custom_score"
+"""A task the evaluation-output convention declares no key for, smoked on a batch it is handed."""
+
+
+def _custom_contract(model: Module) -> dict:
+    """Return the contract report of ``model`` at :data:`CUSTOM_TASK`.
+
+    It is smoked on a classification batch the contract's own ``synth_batch`` shapes at
+    ``CLS_DIMS``.
+    """
+    device = torch.device("cpu")
+    return dict(
+        check_model_contract(
+            model,
+            CUSTOM_TASK,
+            device=device,
+            sample_batch=synth_batch("classification", CLS_DIMS, device),
+        )
+    )
 
 
 def _classifier() -> bespoke_models.BespokeComposed:
@@ -199,7 +221,15 @@ def test_check_model_contract_gradient_norm_survives_a_float32_overflow() -> (
                 return {
                     "loss": self.w.sum() + self.lin(torch.rand(1, 4)).sum() * 0
                 }
-            return {"logits": self.lin(torch.rand(1, 4))}
+            return compose(
+                [
+                    {
+                        PREDICTION_KEY["classification"]: self.lin(
+                            torch.rand(1, 4)
+                        ).argmax(dim=1)
+                    }
+                ]
+            )
 
     report = check_model_contract(
         _NearOverflowGradient(),
@@ -214,7 +244,7 @@ def test_check_model_contract_gradient_norm_survives_a_float32_overflow() -> (
 
 
 def test_check_model_contract_rejects_prediction_free_eval_output() -> None:
-    """The model contract rejects an eval output holding no tensor."""
+    """The model contract rejects a custom task's eval output holding no tensor."""
     import torch.nn as nn
 
     class _Empty(nn.Module):
@@ -229,9 +259,7 @@ def test_check_model_contract_rejects_prediction_free_eval_output() -> None:
                 return {"loss": self.lin(torch.rand(1, 4)).sum()}
             return {"note": "done"}
 
-    report = check_model_contract(
-        _Empty(), "classification", device=torch.device("cpu"), dims=CLS_DIMS
-    )
+    report = _custom_contract(_Empty())
     assert report["ok"] is False
     assert any("no tensor value" in i for i in report["issues"]), report[
         "issues"
@@ -239,10 +267,10 @@ def test_check_model_contract_rejects_prediction_free_eval_output() -> None:
 
 
 def test_check_model_contract_accepts_a_ragged_nested_eval_output() -> None:
-    """The model contract accepts a ragged nested eval output.
+    """The model contract accepts a custom task's ragged nested eval output.
 
-    An eval output holding, under one key, a list of per-image tensors of different lengths
-    passes the contract.
+    An eval output holding, under one key of the custom task's own, a list of per-image tensors of
+    different lengths passes the contract.
     """
     import torch.nn as nn
 
@@ -259,9 +287,7 @@ def test_check_model_contract_accepts_a_ragged_nested_eval_output() -> None:
             # Ragged: a different number of per-instance score tensors per image.
             return {"per_image": [torch.rand(3), torch.rand(1), torch.rand(0)]}
 
-    report = check_model_contract(
-        _Ragged(), "classification", device=torch.device("cpu"), dims=CLS_DIMS
-    )
+    report = _custom_contract(_Ragged())
     assert report["ok"], report["issues"]
 
 

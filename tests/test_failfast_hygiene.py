@@ -35,9 +35,9 @@ def test_push_panel_event_reports_an_undelivered_event_as_not_ok(
 def test_uncertainty_scorer_averages_over_heads(tmp_path: Path) -> None:
     """The score is the mean of each head's categorical entropy, a known answer in closed form.
 
-    The heads' fixed logits are ``[2, 0]`` and ``[0, 0]`` (``scorer_models.TwoHeadClassifier``):
-    the first's entropy is that of the probabilities ``e^2 / (1 + e^2)`` and its complement, the
-    second's is ``ln 2``.
+    The heads' fixed probabilities are the softmaxes of ``[2, 0]`` and ``[0, 0]``
+    (``scorer_models.TwoHeadClassifier``): the first's entropy is that of ``e^2 / (1 + e^2)`` and
+    its complement, the second's is ``ln 2``.
     """
     pytest.importorskip("torch")
     import math

@@ -471,13 +471,13 @@ def trained_run(
 def scored_tensors(
     project: Path, observation: RunObservation
 ) -> tuple[Tensor, Tensor, ModelDims]:
-    """Return a trained classification, ordinal or regression run's predictions and targets.
+    """Return a trained run's predictions and targets, a run of a task the convention declares.
 
     The checkpoint the run completed is evaluated as ``evaluate_model`` evaluates it: its
     untiled pass's model in eval mode over the loader of the data the run trained on. Returns
-    the head's predictions (``head0_labels``, ``head0_ranks`` or ``head0_values``) and the
-    targets (``labels``, ``ranks`` or ``values``) concatenated over the loader, with the dims
-    the model was built at.
+    head 0's predictions (``eval_output.prediction``) and the targets under the task's
+    ``eval_output.PREDICTION_KEY``, each concatenated over the loader as the model and the loader
+    answer them, with the dims the model was built at.
     """
     from torch.utils.data import DataLoader
 
@@ -485,6 +485,7 @@ def scored_tensors(
     from tcip_mcp.model_registry import load_registered_checkpoint
     from tcip_mcp.pipelines.data.label_queries import admit
     from tcip_mcp.pipelines.data.split_construction import predictor_dataset
+    from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, prediction
     from tcip_mcp.pipelines.execution import Stated, prepare
     from tcip_mcp.pipelines.training.collation import task_collate
 
@@ -492,11 +493,6 @@ def scored_tensors(
     assert completed is not None, observation.final
     checkpoint = load_registered_checkpoint(completed.path, project=project)
     task = checkpoint.task
-    prediction_key, target_key = {
-        "classification": ("head0_labels", "labels"),
-        "ordinal": ("head0_ranks", "ranks"),
-        "regression": ("head0_values", "values"),
-    }[task]
     data = observation.record.resolution.data
     admitted = admit(
         str(data.images_dir),
@@ -524,9 +520,9 @@ def scored_tensors(
     with torch.no_grad():
         for images, targets in loader:
             predicted.append(
-                model(images.to(predictor.device))[prediction_key].cpu()
+                prediction(model(images.to(predictor.device)), task).cpu()
             )
-            truth.append(targets[target_key].cpu())
+            truth.append(targets[PREDICTION_KEY[task]].cpu())
     return torch.cat(predicted), torch.cat(truth), predictor.dims
 
 

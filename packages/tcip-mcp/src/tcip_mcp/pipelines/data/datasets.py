@@ -47,6 +47,7 @@ from tcip_mcp.pipelines.derivations import (
     Region,
     num_classes_from_distribution,
 )
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY
 from tcip_mcp.pipelines.image_utils import (
     frame_size,
     load_image,
@@ -915,11 +916,18 @@ class SemanticSegDataset(BaseImageDataset):
         self._init_from_samples(samples)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, dict]:
-        """Return sample ``idx``'s image and its mask's class ids under ``masks``."""
+        """Return sample ``idx``'s image and its mask's class ids under the task's key.
+
+        The key is the task's ``eval_output.PREDICTION_KEY``.
+        """
         stem = self.stems[idx]
         img = self._open_image(stem)
         mask = self.read_mask(self._samples[stem])
-        target = {"masks": torch.tensor(mask, dtype=torch.int64)}
+        target = {
+            PREDICTION_KEY[self.task_type]: torch.tensor(
+                mask, dtype=torch.int64
+            )
+        }
         return self._finalize(stem, img, target)
 
 
@@ -986,7 +994,7 @@ class ClassificationDataset(TableDataset):
 
     task_type = "classification"
     ground_truth_count = "num_classes"
-    target_key = "labels"
+    target_key = PREDICTION_KEY[task_type]
 
 
 class OrdinalDataset(TableDataset):
@@ -994,14 +1002,14 @@ class OrdinalDataset(TableDataset):
 
     task_type = "ordinal"
     ground_truth_count = "num_ranks"
-    target_key = "ranks"
+    target_key = PREDICTION_KEY[task_type]
 
 
 class RegressionDataset(TableDataset):
     """Continuous-value regression: each sample's value."""
 
     task_type = "regression"
-    target_key = "values"
+    target_key = PREDICTION_KEY[task_type]
     convert = staticmethod(float)
 
 

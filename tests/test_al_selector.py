@@ -1,9 +1,9 @@
 """Active learning selector: review_queue / unscoreable partitioning.
 
 The fixtures follow the GenericPredictor output contract: a detector's pass carries its
-detections' scores; classification/ordinal checkpoints (ComposedModel -> ``_format_other``) carry
-``head{i}_confidences`` among their outputs, never an ``output`` key; regression checkpoints carry
-only ``head{i}_values``, no confidence-bearing output at all.
+detections' scores; a head's pass carries its model's evaluation output as ``eval_output.compose``
+keys it, as nested lists: a classification or ordinal head's confidences among them, a regression
+head's values and no confidence-bearing output at all.
 """
 
 from pydantic import JsonValue
@@ -11,6 +11,12 @@ from pydantic import JsonValue
 from tcip_mcp.pipelines.active_learning.selector import (
     review_queue,
     unscoreable,
+)
+from tcip_mcp.pipelines.eval_output import (
+    CONFIDENCES,
+    PREDICTION_KEY,
+    PROBABILITIES,
+    compose,
 )
 from tcip_mcp.pipelines.inference.passes import (
     Detection,
@@ -40,20 +46,30 @@ def _det(image: str, scores: list[float]) -> DetectionPass:
     )
 
 
-def _head(image: str, size: int = 640, **outputs: JsonValue) -> HeadPass:
-    """Return a _format_other-shaped head pass over ``image`` carrying ``outputs``."""
-    return HeadPass(image=image, width=size, height=size, outputs=outputs)
-
-
-def _cls_pred(image: str, conf: float, **extra: JsonValue) -> HeadPass:
-    """Return a _format_other-shaped classification prediction (single image)."""
-    return _head(
-        image,
-        head0_labels=[2],
-        head0_confidences=[conf],
-        head0_probabilities=[[(1.0 - conf) / 2, (1.0 - conf) / 2, conf]],
-        **extra,
+def _head(
+    image: str, *decoded: dict[str, JsonValue], size: int = 640
+) -> HeadPass:
+    """Return a _format_other-shaped head pass over ``image`` of heads ``decoded``, composed."""
+    return HeadPass(
+        image=image, width=size, height=size, outputs=compose(decoded)
     )
+
+
+def _classified(conf: float) -> dict[str, JsonValue]:
+    """Return a classification head's decode of one image, class 2 at confidence ``conf``."""
+    return {
+        PREDICTION_KEY["classification"]: [2],
+        CONFIDENCES: [conf],
+        PROBABILITIES: [[(1.0 - conf) / 2, (1.0 - conf) / 2, conf]],
+    }
+
+
+def _cls_pred(image: str, conf: float, *more: float) -> HeadPass:
+    """Return a classification prediction (single image), head 0 at ``conf``.
+
+    Each of ``more`` is a further head at that confidence.
+    """
+    return _head(image, *(_classified(c) for c in (conf, *more)))
 
 
 def _ordinal_pred(image: str, rank: int, conf: float) -> HeadPass:
@@ -63,26 +79,30 @@ def _ordinal_pred(image: str, rank: int, conf: float) -> HeadPass:
     """
     return _head(
         image,
-        head0_ranks=[rank],
-        head0_confidences=[conf],
-        head0_cumulative_probs=[[conf, conf]],
+        {
+            PREDICTION_KEY["ordinal"]: [rank],
+            CONFIDENCES: [conf],
+            "cumulative_probs": [[conf, conf]],
+        },
     )
 
 
 def _reg_pred(image: str, value: float) -> HeadPass:
     """Return a _format_other-shaped regression prediction whose only head key is its values."""
-    return _head(image, head0_values=[value])
+    return _head(image, {PREDICTION_KEY["regression"]: [value]})
 
 
 def _seg_pred(image: str) -> HeadPass:
     """Return a _format_other-shaped semantic-seg prediction (no confidences)."""
     return _head(
         image,
-        4,
-        head0_masks=[[[0, 1], [1, 0]]],
-        head0_probabilities=[
-            [[[0.9, 0.1], [0.1, 0.9]], [[0.1, 0.9], [0.9, 0.1]]]
-        ],
+        {
+            PREDICTION_KEY["semantic_seg"]: [[[0, 1], [1, 0]]],
+            PROBABILITIES: [
+                [[[0.9, 0.1], [0.1, 0.9]], [[0.1, 0.9], [0.9, 0.1]]]
+            ],
+        },
+        size=4,
     )
 
 
@@ -120,7 +140,7 @@ class TestReviewQueue:
         assert [p.image for p in queue] == ["shaky.png", "mid.png"]
 
     def test_multi_head_gates_on_least_confident_head(self) -> None:
-        pred = _cls_pred("multi.png", 0.95, head1_confidences=[0.5])
+        pred = _cls_pred("multi.png", 0.95, 0.5)
         queue = review_queue([pred], low=0.3, high=0.8)
         assert queue == [pred]
 
@@ -142,7 +162,7 @@ class TestUnscoreable:
         assert unscoreable([pred]) == [pred]
 
     def test_seg_prediction_with_no_confidences_is_unscoreable(self) -> None:
-        # 4-D head0_probabilities alone carries no usable per-instance confidence either.
+        # 4-D probabilities alone carry no usable per-instance confidence either.
         pred = _seg_pred("mask.png")
         assert unscoreable([pred]) == [pred]
 

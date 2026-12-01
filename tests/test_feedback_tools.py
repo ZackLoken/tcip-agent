@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from tcip_mcp.dataset_layout import UNDATED_BUCKET, image_dir, parse_image_path
 from tcip_mcp.pipelines.data.selection import REFERENCE_SIDES
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose
 from tcip_mcp.tools.feedback_tools import ReviewQueue, prioritize_review_queue
 from tests._training_values import COMBINED_SCORER, RATIONALE, drawn_split
 
@@ -31,6 +32,8 @@ QUEUE = {"scorer": COMBINED_SCORER, "budget": 50, "rationale": RATIONALE}
 """What a test's review queue states: its scorer block, its budget and their reason."""
 BAND = {"low": 0.3, "high": 0.8, "rationale": RATIONALE}
 """The needs-review band a test's triage states, with its reason."""
+REGRESSED = compose([{PREDICTION_KEY["regression"]: [0.42]}])
+"""A regression model's evaluation output for one image: its value and no confidence."""
 
 
 def dotted_uncertainty(task: str) -> object:
@@ -206,7 +209,7 @@ def test_triage_predictions_surfaces_unscoreable(
 ) -> None:
     """Triage routes predictions carrying no confidence to review, tagged unscoreable.
 
-    A prediction carrying ``head0_values`` and no scores is routed to review and listed in
+    A prediction carrying a regression head's value and no scores is routed to review and listed in
     ``unscoreable_images``.
     """
     from types import SimpleNamespace
@@ -227,7 +230,7 @@ def test_triage_predictions_surfaces_unscoreable(
             image="a.jpg",
             width=4,
             height=4,
-            outputs={"head0_values": [0.42]},
+            outputs=REGRESSED,
         )
     ]
     monkeypatch.setattr(
@@ -366,7 +369,7 @@ def test_triage_predictions_routes_the_band_and_the_unscoreable_and_accepts_noth
             image="unscoreable.jpg",
             width=8,
             height=8,
-            outputs={"head0_values": [0.42]},
+            outputs=REGRESSED,
         ),
     ]
     r = _stubbed_triage_predictions(tmp_path, monkeypatch, predictions)
