@@ -511,10 +511,15 @@ def test_either_file_a_store_keeps_beside_its_database_refuses_a_publish_alone(
 
 
 class _PausedCreator(SqliteBackend):
-    """A backend whose creation, having found no database, waits for ``go`` before its lock."""
+    """A backend whose creation on the thread ``paused``, having found no database, waits.
 
-    def __init__(self) -> None:
+    That thread sets ``arrived`` and waits for ``go`` before its lock; a creation on any other
+    thread goes straight through.
+    """
+
+    def __init__(self, paused: threading.Thread) -> None:
         super().__init__()
+        self.paused = paused
         self.arrived = threading.Event()
         self.go = threading.Event()
 
@@ -525,8 +530,9 @@ class _PausedCreator(SqliteBackend):
         keys: tuple[ts.Key, ...],
         timeout_s: float,
     ) -> None:
-        self.arrived.set()
-        assert self.go.wait(30)
+        if threading.current_thread() is self.paused:
+            self.arrived.set()
+            assert self.go.wait(30)
         super()._publish(db_path, root, keys, timeout_s)
 
 
@@ -538,7 +544,6 @@ def test_a_second_creator_opens_the_first_s_database_beside_its_sidecars(
     The first creator's log and shared-memory index are beside the database at that look.
     """
     key = store.key(LWW, "second")
-    second = _PausedCreator()
     outcome: list[object] = []
 
     def create() -> None:
@@ -548,6 +553,7 @@ def test_a_second_creator_opens_the_first_s_database_beside_its_sidecars(
             outcome.append(exc)
 
     worker = threading.Thread(target=create)
+    second = _PausedCreator(worker)
     worker.start()
     try:
         assert second.arrived.wait(30)
@@ -563,6 +569,79 @@ def test_a_second_creator_opens_the_first_s_database_beside_its_sidecars(
 
     assert [type(found) for found in outcome] == [ts.Version]
     assert ts.read(key) == {"by": "second"}
+
+
+def test_a_release_waits_for_an_open_under_way_on_that_root(
+    store: Harness,
+) -> None:
+    """``release_root`` does not return while a write on the root is still opening it.
+
+    The write, on a root with no database, pauses in its creation; the release from another
+    thread is still waiting while it is paused, and returns once the write has finished.
+    """
+    key = store.key(LWW, "opening")
+    outcome: list[object] = []
+    writer = threading.Thread(
+        target=lambda: outcome.append(ts.replace(key, {"n": 1}))
+    )
+    paused = _PausedCreator(writer)
+    ts.bind(paused)
+    releaser = threading.Thread(target=ts.release_root, args=(store.root,))
+    writer.start()
+    try:
+        assert paused.arrived.wait(30)
+        releaser.start()
+        releaser.join(1.0)
+        waited = releaser.is_alive()
+    finally:
+        paused.go.set()
+        writer.join(30)
+        if releaser.ident is not None:
+            releaser.join(30)
+
+    assert waited, (
+        "the release returned while a write was still opening the root"
+    )
+    assert [type(found) for found in outcome] == [ts.Version]
+
+
+def test_a_creation_decided_before_another_thread_held_the_root_publishes_nothing(
+    store: Harness,
+) -> None:
+    """A write that found no database, then waited while another thread held the root, is refused.
+
+    The other thread's write publishes and opens the root; the backend is closed and the
+    database and both sidecars removed. The first write, let go, is refused under the root's
+    lock as a lost store, and no database is built.
+    """
+    from tests._record_damage_fixtures import assert_lost, remove_database
+
+    key = store.key(LWW, "decided")
+    outcome: list[object] = []
+
+    def create() -> None:
+        try:
+            outcome.append(ts.replace(key, {"by": "first"}))
+        except BaseException as exc:
+            outcome.append(exc)
+
+    first = threading.Thread(target=create)
+    paused = _PausedCreator(first)
+    ts.bind(paused)
+    first.start()
+    try:
+        assert paused.arrived.wait(30)
+        ts.replace(store.key(LWW, "second"), {"by": "second"})
+        paused.close()
+        database = remove_database(store.root)
+    finally:
+        paused.go.set()
+        first.join(30)
+
+    (answer,) = outcome
+    assert isinstance(answer, BaseException), answer
+    assert_lost(answer, database)
+    assert not database.exists()
 
 
 class _VanishingPublish(SqliteBackend):

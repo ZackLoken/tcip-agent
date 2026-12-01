@@ -1042,17 +1042,19 @@ def _scalar(
 ) -> tuple[ScalarEvidence, list[FailureName]]:
     """Return the scalar criterion over the holdout side and its failures.
 
-    Each sample's one predicted rank or value, as the head emitted it, is scored against its table
-    row (:func:`~tcip_mcp.pipelines.data.datasets.table_values`), the truth read as the task's
-    own loader reads it (``convert``). A pass that returns other than one prediction per sample, and
-    a prediction carrying no output, refuse by name; a regression delivery is scored by the
-    revision's own ``regression_criterion``.
+    Each sample's one predicted rank or value, head 0's as it emitted it under
+    ``eval_output.prediction_key``, is scored against its table row
+    (:func:`~tcip_mcp.pipelines.data.datasets.table_values`), the truth read as the task's own
+    loader reads it (``convert``). A pass that returns other than one prediction per sample, and a
+    prediction carrying nothing under that key, refuse by name; a regression delivery is scored by
+    the revision's own ``regression_criterion``.
     """
     from tcip_mcp.pipelines.data.datasets import (
         OrdinalDataset,
         RegressionDataset,
         table_values,
     )
+    from tcip_mcp.pipelines.eval_output import prediction_key
     from tcip_mcp.pipelines.inference.passes import HeadPass
     from tcip_mcp.pipelines.operating_point import (
         REGRESSION_CRITERIA,
@@ -1061,7 +1063,7 @@ def _scalar(
     from tcip_mcp.pipelines.training.evaluation import quadratic_weighted_kappa
 
     ordinal = p.checkpoint.task == "ordinal"
-    suffix = "_ranks" if ordinal else "_values"
+    key = prediction_key(p.checkpoint.task)
     loader = OrdinalDataset if ordinal else RegressionDataset
     predictions = p.predict([s.image for s in hold])
     if len(predictions) != len(hold):
@@ -1075,21 +1077,17 @@ def _scalar(
         hold, table_values(hold), predictions, strict=True
     ):
         assert isinstance(prediction, HeadPass), "a head's pass"
-        values: list[list] = [
-            v
-            for k, v in prediction.outputs.items()
-            if k.endswith(suffix) and isinstance(v, list)
-        ]
-        if not values or not values[0]:
+        values = prediction.outputs.get(key)
+        if not isinstance(values, list) or not values:
             raise AssessmentRefusedError(
-                f"the prediction for {sample.source} carries no {suffix} output: the checkpoint "
+                f"the prediction for {sample.source} carries no {key} output: the checkpoint "
                 "produced nothing to measure for it, so the reference cannot be scored whole."
             )
         held.append(
             {
                 "image_id": digest_of[sample.location],
                 "true": loader.convert(truth),
-                "predicted": values[0][0],
+                "predicted": values[0],
             }
         )
     if ordinal:

@@ -76,6 +76,9 @@ import {
 // Konva needs a real 2D canvas; these tests exercise label I/O ordering and
 // store->canvas prop flow, not drawing. Render Konva shapes as inspectable divs
 // and CanvasStage as a passthrough so AnnotationShapes' memo behavior is intact.
+// How many times the toolbar and the dotted (proposal) rectangles have rendered, for a test that
+// reads what a pointer move re-renders.
+const renders = vi.hoisted(() => ({ toolbar: 0, dottedRect: 0 }));
 vi.mock("konva", () => ({ default: {} }));
 vi.mock("react-konva", () => ({
   Group: (props: { children?: React.ReactNode }) => <>{props.children}</>,
@@ -85,16 +88,19 @@ vi.mock("react-konva", () => ({
     fill?: string;
     opacity?: number;
     shadowColor?: string;
-  }) => (
-    <div
-      data-testid="k-rect"
-      data-stroke={props.stroke}
-      data-dash={props.dash ? "true" : undefined}
-      data-fill={props.fill}
-      data-opacity={props.opacity}
-      data-shadow={props.shadowColor}
-    />
-  ),
+  }) => {
+    if (props.dash) renders.dottedRect += 1;
+    return (
+      <div
+        data-testid="k-rect"
+        data-stroke={props.stroke}
+        data-dash={props.dash ? "true" : undefined}
+        data-fill={props.fill}
+        data-opacity={props.opacity}
+        data-shadow={props.shadowColor}
+      />
+    );
+  },
   Line: (props: {
     stroke?: string;
     points?: number[];
@@ -197,33 +203,38 @@ vi.mock("@/components/AnnotateToolbar", () => {
       view: AnnotateView;
       onView: (next: AnnotateView) => void;
       predictionsAvailable: boolean;
-    }) => (
-      <div
-        data-testid="toolbar"
-        data-band-choice={props.bandChoice.kind}
-        data-band-count={props.bandChoice.kind === "banded" ? props.bandChoice.info.band_count : ""}
-        data-save-disabled={props.saveDisabled}
-        data-subject-state={props.subjectState ?? ""}
-        data-proposing={props.proposing}
-        data-view-proposals={props.view.proposals}
-        data-view-predictions={props.view.predictions}
-        data-predictions-available={props.predictionsAvailable}
-      >
-        <button onClick={() => props.onComplete(true)}>toolbar-complete</button>
-        <button onClick={props.onCancelSave}>toolbar-cancel-save</button>
-        <button onClick={() => props.onPhrase("open bud")}>toolbar-phrase</button>
-        <button onClick={props.onPropose}>toolbar-propose</button>
-        <button onClick={() => props.onView({ ...props.view, proposals: !props.view.proposals })}>
-          toolbar-view-proposals
-        </button>
-        <button
-          onClick={() => props.onView({ ...props.view, predictions: !props.view.predictions })}
+    }) => {
+      renders.toolbar += 1;
+      return (
+        <div
+          data-testid="toolbar"
+          data-band-choice={props.bandChoice.kind}
+          data-band-count={
+            props.bandChoice.kind === "banded" ? props.bandChoice.info.band_count : ""
+          }
+          data-save-disabled={props.saveDisabled}
+          data-subject-state={props.subjectState ?? ""}
+          data-proposing={props.proposing}
+          data-view-proposals={props.view.proposals}
+          data-view-predictions={props.view.predictions}
+          data-predictions-available={props.predictionsAvailable}
         >
-          toolbar-view-predictions
-        </button>
-        <button>toolbar-control</button>
-      </div>
-    ),
+          <button onClick={() => props.onComplete(true)}>toolbar-complete</button>
+          <button onClick={props.onCancelSave}>toolbar-cancel-save</button>
+          <button onClick={() => props.onPhrase("open bud")}>toolbar-phrase</button>
+          <button onClick={props.onPropose}>toolbar-propose</button>
+          <button onClick={() => props.onView({ ...props.view, proposals: !props.view.proposals })}>
+            toolbar-view-proposals
+          </button>
+          <button
+            onClick={() => props.onView({ ...props.view, predictions: !props.view.predictions })}
+          >
+            toolbar-view-predictions
+          </button>
+          <button>toolbar-control</button>
+        </div>
+      );
+    },
   };
 });
 
@@ -3325,6 +3336,72 @@ describe("AnnotateTab proposals", () => {
       expect(loadSpy).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("AnnotateTab pointer moves", () => {
+  const stageNow = () => screen.getByTestId("canvas-stage");
+
+  it("re-renders no toolbar for a pointer that draws, drags and drafts nothing", async () => {
+    await mountTab();
+    const before = renders.toolbar;
+
+    for (const x of [100, 120, 140, 160]) {
+      fireEvent.mouseMove(stageNow(), { clientX: x, clientY: 80 });
+      await nextFrame();
+    }
+
+    expect(renders.toolbar).toBe(before);
+  });
+
+  it("leaves the proposals as drawn while a box is dragged", async () => {
+    withBucket();
+    await mountTab();
+    await waitFor(() => expect(dottedRects()).toHaveLength(1));
+    act(addBox); // {x1:10, y1:10, x2:50, y2:50}
+    fireEvent.mouseDown(stageNow(), { clientX: 30, clientY: 30, button: 0 });
+    fireEvent.mouseUp(stageNow(), { clientX: 30, clientY: 30 });
+    await flush();
+    expect(useStore.getState().canvas.focus).toEqual({ kind: "box", index: 0 });
+    fireEvent.mouseDown(stageNow(), { clientX: 50, clientY: 50, button: 0 });
+    const before = renders.dottedRect;
+
+    for (const at of [60, 70, 80]) {
+      fireEvent.mouseMove(stageNow(), { clientX: at, clientY: at });
+      await nextFrame();
+    }
+
+    expect(useStore.getState().canvas.boxes[0]).toMatchObject({ x2: 80, y2: 80 });
+    expect(renders.dottedRect).toBe(before);
+  });
+
+  it("draws the polygon in progress to the pointer", async () => {
+    await renderPolygonCanvas([]);
+    fireEvent.click(stageNow(), { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(stageNow(), { clientX: 150, clientY: 160 });
+    await nextFrame();
+
+    expect(
+      screen.getAllByTestId("k-line").map((line) => line.getAttribute("data-points")),
+    ).toContain("100,100,150,160");
+  });
+
+  it("rings the vertex under a pointer that moved before polygon mode began", async () => {
+    render(<AnnotateTab />);
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+    await flush();
+    act(() => {
+      useStore.getState().setSnap(true);
+      seedPolygons([POLY_B]);
+    });
+    const rings = () => screen.queryAllByTestId("k-circle").length;
+    fireEvent.mouseMove(stageNow(), { clientX: 305, clientY: 302 });
+    await nextFrame();
+    const before = rings();
+
+    act(() => useStore.getState().setMode("polygon"));
+
+    expect(rings()).toBe(before + 1);
+  });
 });
 
 describe("AnnotateTab review symbology", () => {

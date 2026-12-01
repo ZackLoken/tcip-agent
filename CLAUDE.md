@@ -30,6 +30,9 @@ every route.
 
 - Platform work skips the operating contract's steps that act on a breeder's project:
   `inspect_project`, `load_project_memory`, `report_friction` and `write_retrospective`.
+- The owner: "you ask me too many questions. consult your advisor more for unconsequentional
+  quetsions." A message to the owner is short: what merged and what a person using the
+  application now gets, and what needs the owner.
 
 ## Invariants for platform code
 

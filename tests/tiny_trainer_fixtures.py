@@ -14,6 +14,7 @@ import torch
 import torch.nn as nn
 from torch.nn import functional
 
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose
 from tests import REPO_ROOT
 from tests._training_values import (
     adamw_optimizer,
@@ -33,6 +34,11 @@ if TYPE_CHECKING:
     from tcip_mcp.pipelines.schemas import ModelSourceSchema, TrainGeometry
     from tcip_mcp.pipelines.training.envelope import TrainContext
     from tcip_mcp.pipelines.training.generic_trainer import EpochCallback
+
+VALUES = PREDICTION_KEY["regression"]
+"""The key a regression target and prediction are carried under."""
+LABELS = PREDICTION_KEY["classification"]
+"""The key a classification target and prediction are carried under."""
 
 
 def _phantom_nan() -> torch.Tensor:
@@ -83,7 +89,7 @@ class MeanIntensityRegressor(nn.Module):
     def fit_loss(self, images: torch.Tensor, targets: dict) -> dict:
         return {
             "mse": (
-                (self.predict(images) - targets["values"].float()) ** 2
+                (self.predict(images) - targets[VALUES].float()) ** 2
             ).mean()
         }
 
@@ -93,7 +99,7 @@ class MeanIntensityRegressor(nn.Module):
         if self.training and targets is not None:
             self._count_training_forward()
             return self.fit_loss(images, targets)
-        return {"head0_values": self.predict(images)}
+        return compose([{VALUES: self.predict(images)}])
 
 
 def build_mean_intensity_regressor(
@@ -266,7 +272,7 @@ class NanEvalRegressor(MeanIntensityRegressor):
     ) -> dict:
         if self.training and targets is not None:
             return self.fit_loss(images, targets)
-        return {"head0_values": self.predict(images) + float("nan")}
+        return compose([{VALUES: self.predict(images) + float("nan")}])
 
 
 def build_nan_eval_regressor(
@@ -296,8 +302,8 @@ class MeanIntensityClassifier(nn.Module):
         logit1 = self.weight * (images.mean(dim=(1, 2, 3)) - 0.5)
         logits = torch.stack([torch.zeros_like(logit1), logit1], dim=1)
         if self.training and targets is not None:
-            return {"ce": functional.cross_entropy(logits, targets["labels"])}
-        return {"head0_labels": logits.argmax(dim=1)}
+            return {"ce": functional.cross_entropy(logits, targets[LABELS])}
+        return compose([{LABELS: logits.argmax(dim=1)}])
 
 
 def build_mean_intensity_classifier(
@@ -319,7 +325,7 @@ class DataScaledGradientModel(MeanIntensityRegressor):
 
     def fit_loss(self, images: torch.Tensor, targets: dict) -> dict:
         return {
-            "linear": (self.weight * targets["values"].float().sum()).squeeze()
+            "linear": (self.weight * targets[VALUES].float().sum()).squeeze()
         }
 
 

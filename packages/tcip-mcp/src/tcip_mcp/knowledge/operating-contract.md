@@ -35,6 +35,9 @@ Your default failure is pushing through friction by guessing.
   that failed twice, a decision needing human judgment, behavior that surprised you. The free-text
   detail matters more than the category. A mandated action that is blocked is itself a
   report_friction, never a silent skip. Substantial work ends with write_retrospective.
+- A friction report says what happened and what it cost.
+  It proposes no fix; the fix is the platform team's.
+- Write American English in everything a person reads: messages, reports, records and files.
 - Never state a fact about the platform, a domain, the data or a workflow that you have not executed
   or read this session. One docstring, one sample project, one capture rig describes that instance,
   not the platform's general case; ask before generalizing. A claim about what a tool, file or

@@ -8,13 +8,22 @@ import torch
 import torch.nn as nn
 from torch.nn import functional
 
+from tcip_mcp.pipelines.eval_output import (
+    CONFIDENCES,
+    PREDICTION_KEY,
+    PROBABILITIES,
+)
+
 
 class BaseHead(nn.Module, abc.ABC):
     """Abstract base for all task heads."""
 
     task_type: str = ""
     target_key: str = ""
-    """The key a head's target carries its truth under and its decode its prediction under."""
+    """The key a head's target carries its truth under and its decode its prediction under.
+
+    A head of a declared task takes its task's ``eval_output.PREDICTION_KEY``.
+    """
 
     @abc.abstractmethod
     def forward(
@@ -46,7 +55,7 @@ class ClassificationHead(BaseHead):
     """Multi-class classification from a flat feature vector."""
 
     task_type = "classification"
-    target_key = "labels"
+    target_key = PREDICTION_KEY[task_type]
 
     def __init__(
         self,
@@ -112,8 +121,8 @@ class ClassificationHead(BaseHead):
         confs = probs.max(dim=-1).values
         return {
             self.target_key: preds,
-            "confidences": confs,
-            "probabilities": probs,
+            CONFIDENCES: confs,
+            PROBABILITIES: probs,
         }
 
 
@@ -130,7 +139,7 @@ class OrdinalHead(BaseHead):
     """
 
     task_type = "ordinal"
-    target_key = "ranks"
+    target_key = PREDICTION_KEY[task_type]
 
     def __init__(
         self, in_channels: int, num_ranks: int, dropout: float = 0.0
@@ -169,10 +178,10 @@ class OrdinalHead(BaseHead):
     def decode(
         self, outputs: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Return each sample's predicted rank, cumulative probabilities and confidence.
+        """Return each sample's predicted rank, cumulative probabilities, confidence and marginals.
 
-        The rank is the count of cumulative probabilities above 0.5; the confidence is the
-        marginal probability of that rank.
+        The rank is the count of cumulative probabilities above 0.5; the marginals are each rank's
+        probability, ``[B, num_ranks]``, and the confidence is the predicted rank's.
         """
         logits = outputs["logits"]
         probs = torch.sigmoid(logits)  # P(Y > k | Y > k-1) per rank
@@ -194,7 +203,8 @@ class OrdinalHead(BaseHead):
         return {
             self.target_key: predicted_ranks,
             "cumulative_probs": cum_probs,
-            "confidences": confidences,
+            CONFIDENCES: confidences,
+            PROBABILITIES: p_eq,
         }
 
 
@@ -207,6 +217,7 @@ class RegressionHead(BaseHead):
     """Continuous value regression from a flat feature vector."""
 
     task_type = "regression"
+    target_key = PREDICTION_KEY[task_type]
 
     def __init__(
         self, in_channels: int, dropout: float = 0.0, loss: str | None = None
@@ -232,8 +243,8 @@ class RegressionHead(BaseHead):
     def forward(
         self, features: torch.Tensor, targets: object = None
     ) -> dict[str, torch.Tensor]:
-        """Return ``{"values"}``, one value per sample of ``features``; ``targets`` unread."""
-        return {"values": self.fc(features).squeeze(-1)}
+        """Return one value per sample of ``features`` under ``target_key``; ``targets`` unread."""
+        return {self.target_key: self.fc(features).squeeze(-1)}
 
     def compute_loss(
         self,
@@ -243,19 +254,21 @@ class RegressionHead(BaseHead):
         """Return ``{"reg_loss"}``, the head's loss of the values against the target values."""
         if self._loss is not None:
             return {
-                "reg_loss": self._loss(outputs["values"], targets["values"])
+                "reg_loss": self._loss(
+                    outputs[self.target_key], targets[self.target_key]
+                )
             }
         return {
             "reg_loss": functional.smooth_l1_loss(
-                outputs["values"], targets["values"]
+                outputs[self.target_key], targets[self.target_key]
             )
         }
 
     def decode(
         self, outputs: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Return the predicted ``values`` as they are."""
-        return {"values": outputs["values"]}
+        """Return the predicted values under ``target_key`` as they are."""
+        return {self.target_key: outputs[self.target_key]}
 
 
 # ====================================================================
@@ -271,6 +284,7 @@ class SemanticSegHead(BaseHead):
     """
 
     task_type = "semantic_seg"
+    target_key = PREDICTION_KEY[task_type]
 
     def __init__(
         self,
@@ -321,7 +335,7 @@ class SemanticSegHead(BaseHead):
         Logits at another size than the masks are bilinearly resized to them first.
         """
         logits = outputs["logits"]
-        mask = targets["masks"]
+        mask = targets[self.target_key]
         # Resize logits to match target
         if logits.shape[-2:] != mask.shape[-2:]:
             logits = functional.interpolate(
@@ -349,9 +363,9 @@ class SemanticSegHead(BaseHead):
     def decode(
         self, outputs: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Return each pixel's argmax class as ``masks`` beside the softmax probabilities."""
+        """Return each pixel's argmax class under ``target_key`` beside the softmax over classes."""
         logits = outputs["logits"]
         return {
-            "masks": logits.argmax(dim=1),
-            "probabilities": functional.softmax(logits, dim=1),
+            self.target_key: logits.argmax(dim=1),
+            PROBABILITIES: functional.softmax(logits, dim=1),
         }

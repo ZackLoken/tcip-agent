@@ -45,7 +45,12 @@ from tcip_mcp.web_client import (
     PanelPost,
     ProjectNotOpenRefusal,
 )
-from tcip_store import StoreBusyError, VersionConflictError, bind
+from tcip_store import (
+    StoreBusyError,
+    StoreLostError,
+    VersionConflictError,
+    bind,
+)
 from tcip_web.routes import register_all as _register_routes
 from tcip_web.routes.audit_gap import audit_gap_409
 from tcip_web.state import (
@@ -139,6 +144,16 @@ async def _conflict_handler(_request: Request, exc: Exception) -> JSONResponse:
 app.add_exception_handler(NoProjectOpenError, _conflict_handler)
 app.add_exception_handler(StoreBusyError, _conflict_handler)
 app.add_exception_handler(VersionConflictError, _conflict_handler)
+
+
+async def _unavailable_handler(
+    _request: Request, exc: Exception
+) -> JSONResponse:
+    """Answer 503 with the reason: a store this backend lost, refused until it restarts."""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+app.add_exception_handler(StoreLostError, _unavailable_handler)
 
 
 @app.exception_handler(ProjectNotOpenError)
