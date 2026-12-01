@@ -6,6 +6,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Auto-cleanup needs vitest globals (not enabled here), so clean up explicitly.
@@ -663,5 +664,187 @@ describe("AnnotateToolbar Complete toggle", () => {
     cleanup();
     renderToolbar(NO_BAND_CHOICE, { subjectState: null, onComplete });
     expect(screen.getByRole("checkbox", { name: /Complete/ })).toBeDisabled();
+  });
+});
+
+describe("AnnotateToolbar on one line", () => {
+  // jsdom lays nothing out and loads no stylesheet, so each control's width is stubbed below,
+  // in its full and its compact form, read from what the control renders; padding and the gap
+  // between controls read as zero. The full widths are the ones measured on a scratch project.
+  const FULL: Record<string, number> = {
+    tools: 232,
+    prompt: 89,
+    edit: 46,
+    view: 51,
+    save: 63,
+    bands: 120,
+    name: 295,
+    images: 153,
+    complete: 75,
+    help: 53,
+    more: 56,
+  };
+  const COMPACT: Record<string, number> = { tools: 96, name: 230, help: 30 };
+  let rowWidth = 0;
+  let resized: ResizeObserverCallback[] = [];
+
+  /** Whether the control `el` renders its compact form. */
+  function compact(el: HTMLElement): boolean {
+    const key = el.dataset.fit;
+    if (key === "tools") return !el.textContent?.includes("Point");
+    if (key === "help") return el.textContent === "?";
+    if (key === "name") return !!el.querySelector<HTMLElement>("span[title]")?.style.maxWidth;
+    return false;
+  }
+
+  beforeEach(() => {
+    resized = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resized.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.firstElementChild?.getAttribute("data-fit") === "tools" ? rowWidth : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const key = this.dataset.fit;
+      const width = !key
+        ? 0
+        : key.startsWith("divider")
+          ? 1
+          : (compact(this) ? COMPACT : FULL)[key];
+      return {
+        width,
+        height: 30,
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: 30,
+      } as DOMRect;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Make the row `width` wide and let it measure itself again. */
+  function narrowTo(width: number) {
+    rowWidth = width;
+    act(() => resized.forEach((callback) => callback([], {} as ResizeObserver)));
+  }
+
+  /** The steps the row shows taken, sorted by name. */
+  function taken(): string[] {
+    const name = currentName();
+    const steps: [string, boolean][] = [
+      ["help", screen.getByRole("button", { name: "Help" }).textContent === "?"],
+      ["tools", screen.getByRole("button", { name: "Point" }).textContent === ""],
+      ["name", !!screen.getByTitle(name).style.maxWidth],
+      ["prompt", screen.queryByRole("group", { name: "Prompt" }) === null],
+      ["bands", screen.queryByLabelText("R band") === null],
+      ["images", screen.queryByRole("combobox", { name: "Images" }) === null],
+      ["edit", screen.queryByRole("button", { name: "Edit" }) === null],
+      ["view", screen.queryByRole("button", { name: "View" }) === null],
+    ];
+    return steps
+      .filter(([, on]) => on)
+      .map(([step]) => step)
+      .sort();
+  }
+
+  const currentName = () => useStore.getState().gui.dataset!.images[0].name;
+
+  it("shrinks Help, the tools and the image name, then folds Prompt, the images filter, Edit and View into More, in that order, and takes each back as the row widens", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 2000;
+    renderToolbar(NO_BAND_CHOICE);
+    // Without a band picker its step is never taken, so it reads as taken throughout.
+    const order = ["help", "tools", "name", "prompt", "images", "edit", "view"];
+    const full =
+      1 +
+      1 +
+      Object.entries(FULL).reduce(
+        (sum, [key, w]) => (key === "bands" || key === "more" ? sum : sum + w),
+        0,
+      );
+    const after = [
+      full,
+      full - FULL.help + COMPACT.help,
+      full - FULL.help + COMPACT.help - FULL.tools + COMPACT.tools,
+    ];
+    after.push(after[2] - FULL.name + COMPACT.name);
+    after.push(after[3] - FULL.prompt + FULL.more);
+    after.push(after[4] - FULL.images);
+    after.push(after[5] - FULL.edit);
+    after.push(after[6] - FULL.view);
+
+    expect(taken()).toEqual(["bands"]);
+    after.forEach((width, i) => {
+      narrowTo(width - 1);
+      expect(taken()).toEqual([...order.slice(0, i + 1), "bands"].sort());
+      expect(screen.queryByRole("button", { name: "More" }) !== null).toBe(i >= 3);
+    });
+    narrowTo(400);
+    expect(taken()).toEqual([...order, "bands"].sort());
+    narrowTo(2000);
+    expect(taken()).toEqual(["bands"]);
+  });
+
+  it("folds the band picker after Prompt and before the images filter", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(bandChoiceOf(FOUR_BANDS));
+    expect(taken()).toEqual([]);
+    const shrunk =
+      2 +
+      Object.entries(FULL).reduce((sum, [key, w]) => (key === "more" ? sum : sum + w), 0) -
+      (FULL.help - COMPACT.help) -
+      (FULL.tools - COMPACT.tools) -
+      (FULL.name - COMPACT.name);
+    narrowTo(shrunk - FULL.prompt + FULL.more - 1);
+    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+  });
+
+  it("reaches each folded control from More by its name, and works it there as on the row", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(bandChoiceOf(FOUR_BANDS));
+    narrowTo(300);
+    expect(screen.queryByRole("group", { name: "Prompt" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    const prompt = screen.getByRole("group", { name: "Prompt" });
+    expect(screen.getByLabelText("R band")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
+
+    fireEvent.click(within(prompt).getByRole("button", { name: "Prompt" }));
+    expect(useStore.getState().annotateUi.prompt).toBe(true);
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "View" })).getByRole("menuitemcheckbox", {
+        name: "Labels",
+      }),
+    );
+    expect(useStore.getState().annotateUi.visible).toBe(false);
+    fireEvent.change(screen.getByRole("combobox", { name: "Images" }), {
+      target: { value: "complete" },
+    });
+    expect(useStore.getState().annotateUi.imageFilter).toBe("complete");
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "true");
   });
 });

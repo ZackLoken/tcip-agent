@@ -1,12 +1,18 @@
 import { useRef, useState } from "react";
 
+/** The widest a narrow stepper shows its entry's name, in pixels. Provisional: set by eye so a
+ *  few characters of a file name still read beside the stepper's controls. */
+const NARROW_NAME_PX = 72;
+
 /** A stepper over a list: its label, the current entry's name, a previous button, a position
  *  entry that jumps on Enter, the total and a next button. The image stepper and the item
- *  stepper are both this component, so they read and work the same way. */
+ *  stepper are both this component, so they read and work the same way. The name is truncated,
+ *  further while `narrow`, its full text on hover and in what assistive technology reads. */
 export function Stepper({
   label,
   noun,
   name,
+  narrow = false,
   position,
   total,
   canPrev,
@@ -20,6 +26,8 @@ export function Stepper({
   noun: string;
   /** The current entry's name, shown truncated; nothing when there is none. */
   name: string | null;
+  /** Whether the name is held to `NARROW_NAME_PX`, so the stepper takes less of its row. */
+  narrow?: boolean;
   /** 1-based; 0 when nothing is current. */
   position: number;
   total: number;
@@ -35,7 +43,11 @@ export function Stepper({
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
       <span className="tcip-label">{label}</span>
       {name !== null && (
-        <span className="max-w-[150px] truncate font-mono text-[13px] text-tcip-fg" title={name}>
+        <span
+          className="max-w-[150px] truncate font-mono text-[13px] text-tcip-fg"
+          style={narrow ? { maxWidth: NARROW_NAME_PX } : undefined}
+          title={name}
+        >
           {name}
         </span>
       )}
