@@ -58,10 +58,10 @@ export const ANNOTATE_KEYS = {
   },
   previous: { keys: "arrowleft", label: "←", desc: "Previous image" },
   next: { keys: "arrowright", label: "→", desc: "Next image" },
-  // Each digit is its own binding: the Nth character picks the Nth registered subject.
-  subject: {
+  // Each digit is its own binding.
+  digit: {
     keys: "0123456789",
     label: "0–9",
-    desc: "Select the Nth registered subject (0 is the first)",
+    desc: "On a subject that declares an attribute, set the selected shape's value of its first attribute by its number in the toolbar's row and make it the value new boxes take (0 unsets); otherwise select the Nth registered subject (0 is the first)",
   },
 } as const;

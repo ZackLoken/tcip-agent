@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { ModalDialog } from "@/components/ModalDialog";
 import { leavesKeydownAlone } from "@/hooks/useKeyboardShortcuts";
 import { ANNOTATE_KEYS } from "@/lib/annotateKeys";
+import { useStore } from "@/store";
 import type { TabName } from "@/store/types";
 
 interface Shortcut {
@@ -26,6 +27,15 @@ const MOUSE: Shortcut[] = [
   { key: "Shift + Scroll", desc: "Pan horizontally" },
   { key: "Space + drag", desc: "Pan (hold space, drag with the left button)" },
   { key: "Middle-click + drag", desc: "Pan" },
+  {
+    key: "Drag",
+    desc: "Draw a box (box mode), anywhere, over another box too; it takes the toolbar's active value and stays selected",
+  },
+  { key: "Click a box", desc: "Select it (box mode); click empty canvas to clear the selection" },
+  {
+    key: "Drag an outline",
+    desc: "Move the selected box by the band just inside its outline; drag a corner from inside the box to resize it",
+  },
   { key: "Click", desc: "Place a point (point mode); press and drag a placed point to move it" },
   { key: "Double-click", desc: "Close current polygon (polygon mode)" },
   {
@@ -41,7 +51,7 @@ function Section({ title, items }: { title: string; items: Shortcut[] }) {
       <table className="w-full text-[13px]">
         <tbody>
           {items.map((s) => (
-            <tr key={s.key}>
+            <tr key={`${s.key} ${s.desc}`}>
               <td className="font-mono text-tcip-warn pr-3 py-0.5 w-36">{s.key}</td>
               <td className="text-tcip-fg py-0.5">{s.desc}</td>
             </tr>
@@ -56,8 +66,11 @@ interface HelpOverlayProps {
   activeTab: TabName;
 }
 
+/** The help overlay, open while the store says so: `?` opens it, as does any control calling the
+ *  store's `setHelpOpen`. */
 export function HelpOverlay({ activeTab }: HelpOverlayProps) {
-  const [open, setOpen] = useState(false);
+  const open = useStore((s) => s.helpOpen);
+  const setOpen = useStore((s) => s.setHelpOpen);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -69,7 +82,7 @@ export function HelpOverlay({ activeTab }: HelpOverlayProps) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setOpen]);
 
   if (!open) return null;
   return (

@@ -8,31 +8,36 @@ export interface Shortcut {
   when?: () => boolean;
 }
 
-const FOCUSABLE_ROLES = new Set(["button", "tab", "checkbox", "switch", "menuitem"]);
+const FOCUSABLE_ROLES = new Set(["tab", "checkbox", "switch", "menuitem"]);
 
-/** Whether a keydown's target is a widget that owns its own key handling (a native form
- *  control, a contenteditable, or anything carrying an interactive ARIA role): the app's
- *  shortcuts never intercept a keydown aimed at one, so Enter/Space still activate a focused
- *  button and arrow keys still move within a focused tab list or checkbox group. */
-function isFocusableControl(tgt: EventTarget | null): boolean {
+/** The keys a plain button acts on itself, or that the panel holding it does (Escape closes it). */
+const BUTTON_KEYS = new Set(["Enter", " ", "Escape"]);
+
+/** Whether a keydown of `key` is aimed at a widget that owns it (a native form control, a
+ *  contenteditable, anything carrying an interactive ARIA role, or a button, which owns Enter,
+ *  Space and Escape alone): the app's shortcuts never intercept such a keydown, so Enter/Space
+ *  still activate a focused button, Escape still closes the panel around it, and arrow keys still
+ *  move within a focused tab list or checkbox group, while any other shortcut still answers after
+ *  a click leaves a button holding focus. */
+function ownsKey(tgt: EventTarget | null, key: string): boolean {
   if (!tgt || !(tgt instanceof Element)) return false;
   if (
     tgt.tagName === "INPUT" ||
     tgt.tagName === "TEXTAREA" ||
     tgt.tagName === "SELECT" ||
-    tgt.tagName === "BUTTON" ||
     (tgt instanceof HTMLElement && tgt.isContentEditable)
   ) {
     return true;
   }
   const role = tgt.getAttribute("role");
-  return !!role && FOCUSABLE_ROLES.has(role);
+  if (role && FOCUSABLE_ROLES.has(role)) return true;
+  return (tgt.tagName === "BUTTON" || role === "button") && BUTTON_KEYS.has(key);
 }
 
-/** Whether a keydown is aimed at a control that owns its own key handling, or fell in a modal
- *  dialog or in a docked pane. */
+/** Whether a keydown is aimed at a control that owns it, or fell in a modal dialog or in a docked
+ *  pane. */
 export function leavesKeydownAlone(e: KeyboardEvent): boolean {
-  return isFocusableControl(e.target) || keydownInModal(e) || keydownInPane(e);
+  return ownsKey(e.target, e.key) || keydownInModal(e) || keydownInPane(e);
 }
 
 function matches(e: KeyboardEvent, keys: string): boolean {

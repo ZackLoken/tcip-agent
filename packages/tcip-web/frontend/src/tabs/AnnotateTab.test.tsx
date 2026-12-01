@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import { api, loadedLabels, type LoadedLabels, type LoadedSave } from "@/api/client";
 import { sessionsApi } from "@/api/sessions";
-import { subjectColor, subjectsApi } from "@/api/subjects";
+import { SUBJECT_COLORS, subjectColor, subjectsApi } from "@/api/subjects";
 import { CONF_REFUSED, type ImageBands, PLAIN } from "@/api/types.generated";
 import { stateSocket } from "@/api/ws";
 import { HelpOverlay } from "@/components/HelpOverlay";
@@ -46,7 +46,13 @@ import {
 } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
 import { dockWithNotificationsOpen, measureWindow, PANE_FOCUS } from "@/test/dock";
-import { LABEL_ANSWERS, servedAnnotation, UNSTORED } from "@/test/labels";
+import {
+  LABEL_ANSWERS,
+  SERVED_ATTRIBUTES,
+  servedAnnotation,
+  storedOf,
+  UNSTORED,
+} from "@/test/labels";
 import { areaEntrySaying, metaLine, onlyAreaEntry } from "@/test/notifications";
 import { PANEL_EVENTS } from "@/test/panelEvents";
 import { openedAs, PICKER, PROJECT_FIXTURES } from "@/test/projectRecords";
@@ -280,6 +286,13 @@ const imageInView = () =>
 
 /** The boxes the canvas draws. */
 const drawnBoxes = () => screen.queryAllByTestId("k-rect");
+
+/** Press and release the canvas at (`x`, `y`) without moving, as a click on it. */
+function clickCanvas(x: number, y: number) {
+  const stage = screen.getByTestId("canvas-stage");
+  fireEvent.mouseDown(stage, { clientX: x, clientY: y, button: 0 });
+  fireEvent.mouseUp(stage, { clientX: x, clientY: y });
+}
 
 /** Step to the next image by its key, as a person does. */
 const pressNext = () => fireEvent.keyDown(window, { key: "ArrowRight" });
@@ -803,7 +816,7 @@ describe("AnnotateTab subject rendering", () => {
       "data-stroke",
       subjectColor(POINT_SUBJECT),
     );
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), { clientX: 30, clientY: 30 });
+    clickCanvas(30, 30);
     expect(screen.getAllByTestId("k-text")[0]).toHaveAttribute("data-text", POINT_SUBJECT);
   });
 
@@ -954,13 +967,9 @@ describe("AnnotateTab authorship symbology", () => {
     expect(rects[2]).not.toHaveAttribute("data-dash"); // tool_accepted: solid
     expect(rects[3]).toHaveAttribute("data-dash", "true"); // unattributed: no person behind it
 
-    // Focusing the tool box (a press inside it) names it with the authorship it draws with.
+    // Focusing the tool box (a click inside it) names it with the authorship it draws with.
     const [tool] = boxes;
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), {
-      clientX: (tool.x1 + tool.x2) / 2,
-      clientY: (tool.y1 + tool.y2) / 2,
-      button: 0,
-    });
+    clickCanvas((tool.x1 + tool.x2) / 2, (tool.y1 + tool.y2) / 2);
     await flush();
     expect(
       screen
@@ -1224,7 +1233,7 @@ describe("AnnotateTab casing", () => {
   it("draws every outline on the dark casing, the focus halo without one", async () => {
     await mountTab();
     act(addBox);
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), { clientX: 30, clientY: 30 });
+    clickCanvas(30, 30);
     const rects = screen.getAllByTestId("k-rect");
     const cased = rects.filter((r) => r.getAttribute("data-shadow") === CASING.color);
     expect(cased.map((r) => r.getAttribute("data-stroke"))).toEqual([subjectColor(SUBJECT)]);
@@ -1260,7 +1269,7 @@ describe("AnnotateTab image states", () => {
 });
 
 describe("AnnotateTab focused item", () => {
-  it("hands the focused box to the toolbar, whose subject menu edits its attributes", async () => {
+  it("hands the focused box to the toolbar, whose value row sets its attribute values", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
@@ -1268,7 +1277,7 @@ describe("AnnotateTab focused item", () => {
     expect(screen.getByTestId("toolbar")).toHaveAttribute("data-focused", "");
 
     act(addBox);
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), { clientX: 30, clientY: 30 });
+    clickCanvas(30, 30);
     expect(screen.getByTestId("toolbar")).toHaveAttribute("data-focused", "annotation box 0");
     expect(screen.queryByTestId("subject-attributes")).toBeNull();
   });
@@ -2534,13 +2543,16 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
     expect(listed()).toHaveLength(0);
   });
 
-  describe("a freshly drawn box smaller than the minimum", () => {
-    const TOO_SMALL = "Box too small to keep. Drag out a bigger area.";
+  describe("a box and its attribute value", () => {
+    /** The served registry's subject, which declares one attribute, and that attribute. */
+    const VALUED = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
+    const [VALUED_SUBJECT] = Object.keys(VALUED);
+    const [[ATTRIBUTE, { values: VALUES }]] = Object.entries(SERVED_ATTRIBUTES);
 
-    /** Mount over the first image beside the notifications area and drag a box from (100, 100)
-     *  by `side` on each axis. */
-    async function mountAndDraw(side: number) {
-      useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
+    /** Mount over the first image beside the notifications area, the valued subject active. */
+    async function mountValued() {
+      useStore.getState().setRegistry(VALUED, UNSTORED);
+      useStore.getState().setActiveSubject(VALUED_SUBJECT);
       render(
         <>
           <AnnotateTab />
@@ -2549,100 +2561,225 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       );
       await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
       await flush();
-      await drawBox(side);
     }
 
-    /** Drag a box from (`from`, `from`) by `side` on each axis. */
-    async function drawBox(side: number, from = 100) {
+    /** Press at (`x0`, `y0`), move to (`x1`, `y1`) a frame later and release there. */
+    async function dragOnCanvas(x0: number, y0: number, x1: number, y1: number) {
       const stage = screen.getByTestId("canvas-stage");
-      fireEvent.mouseDown(stage, { clientX: from, clientY: from, button: 0 });
-      fireEvent.mouseMove(stage, { clientX: from + side, clientY: from + side });
+      fireEvent.mouseDown(stage, { clientX: x0, clientY: y0, button: 0 });
+      fireEvent.mouseMove(stage, { clientX: x1, clientY: y1 });
       await nextFrame();
-      fireEvent.mouseUp(stage, { clientX: from + side, clientY: from + side });
+      fireEvent.mouseUp(stage, { clientX: x1, clientY: y1 });
       await flush();
     }
 
-    it("is refused by one failure shown on the canvas and listed", async () => {
-      await mountAndDraw(2);
+    /** Press a key where the keyboard focus now is, as a person does. */
+    const pressHere = (key: string) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, { key });
 
-      expect(useStore.getState().canvas.boxes).toHaveLength(0);
-      const [entry] = onCanvas();
-      expect(entry).toHaveTextContent(TOO_SMALL);
-      expect(listed()).toEqual([
-        expect.objectContaining({
-          kind: "failure",
-          level: "error",
-          sentence: TOO_SMALL,
-          context: { project: TEST_PROJECT.id, target: IMG1_NAME },
-        }),
-      ]);
+    const boxes = () => useStore.getState().canvas.boxes;
+    const focus = () => useStore.getState().canvas.focus;
+
+    it("takes the active value and is focused on release", async () => {
+      await mountValued();
+      pressHere("2");
+      await dragOnCanvas(100, 100, 160, 220);
+
+      expect(boxes().at(-1)).toMatchObject({
+        x1: 100,
+        y1: 100,
+        x2: 160,
+        y2: 220,
+        subject: VALUED_SUBJECT,
+        attributes: { [ATTRIBUTE]: VALUES[1] },
+      });
+      expect(focus()).toEqual({ kind: "box", index: boxes().length - 1 });
     });
 
-    it("goes from the canvas and from the list when dismissed", async () => {
-      await mountAndDraw(2);
-      const [entry] = onCanvas();
-      fireEvent.click(within(entry).getByRole("button", { name: /^Dismiss: Box too small/ }));
+    it("is unset with no active value chosen", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 160, 220);
+      expect(boxes().at(-1)?.attributes).toEqual({});
+    });
 
+    it("takes a digit's value when focused, which becomes the active value, keeps it pressed again, and loses it to 0", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 160, 220);
+      pressHere("1");
+      expect(boxes().at(-1)?.attributes).toEqual({ [ATTRIBUTE]: VALUES[0] });
+      expect(useStore.getState().activeValues[VALUED_SUBJECT]).toEqual({
+        [ATTRIBUTE]: VALUES[0],
+      });
+      expect(useStore.getState().gui.active_subject).toBe(VALUED_SUBJECT);
+
+      pressHere("1");
+      expect(boxes().at(-1)?.attributes).toEqual({ [ATTRIBUTE]: VALUES[0] });
+
+      pressHere("0");
+      expect(boxes().at(-1)?.attributes).toEqual({});
+      expect(useStore.getState().activeValues[VALUED_SUBJECT]).toEqual({});
+      expect(useStore.getState().gui.active_subject).toBe(VALUED_SUBJECT);
+    });
+
+    it("takes a digit pressed after a toolbar control was clicked and then the canvas", async () => {
+      await mountValued();
+      const control = screen.getByRole("button", { name: "toolbar-subject" });
+      fireEvent.click(control);
+      control.focus();
+      await dragOnCanvas(100, 100, 160, 220);
+      expect(document.activeElement).not.toBe(control);
+
+      pressHere("2");
+      expect(boxes().at(-1)?.attributes).toEqual({ [ATTRIBUTE]: VALUES[1] });
+    });
+
+    it("drops a drag too small to keep with nothing said, clearing the focus", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 160, 220);
+      const kept = boxes().length;
+      await dragOnCanvas(400, 400, 401, 401);
+
+      expect(boxes()).toHaveLength(kept);
+      expect(focus()).toBeNull();
       expect(onCanvas()).toHaveLength(0);
       expect(listed()).toEqual([]);
     });
 
-    it("goes from the canvas when the next box is kept, and stays listed", async () => {
-      await mountAndDraw(2);
-      await drawBox(60);
+    it("focuses a box by a click inside it, and starts a new box inside the focused one", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 300, 300);
+      const outer = boxes().length - 1;
+      await dragOnCanvas(500, 500, 501, 501);
+      expect(focus()).toBeNull();
 
-      expect(useStore.getState().canvas.boxes).toHaveLength(1);
-      expect(onCanvas()).toHaveLength(0);
-      expect(listed()).toEqual([expect.objectContaining({ sentence: TOO_SMALL, key: undefined })]);
+      await dragOnCanvas(200, 200, 200, 200);
+      expect(focus()).toEqual({ kind: "box", index: outer });
+
+      await dragOnCanvas(150, 150, 250, 260);
+      expect(boxes()).toHaveLength(outer + 2);
+      expect(boxes().at(-1)).toMatchObject({ x1: 150, y1: 150, x2: 250, y2: 260 });
+      expect(boxes()[outer]).toMatchObject({ x1: 100, y1: 100, x2: 300, y2: 300 });
     });
 
-    it("goes from the canvas when the image changes, and stays listed", async () => {
-      await mountAndDraw(2);
-      // The next image's proposals read never lands, so nothing but its own key can hide this.
-      const stagings = vi
-        .spyOn(api.annotate, "stagings")
-        .mockImplementation((path) =>
-          path === IMG2 ? new Promise(() => {}) : Promise.resolve(ANNOTATE_ANSWERS.no_stagings),
-        );
-      act(() => changeSelection({ current_image_index: 1 }));
-      await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
-      await flush();
+    it("moves the focused box by its outline", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 300, 300);
+      const at = boxes().length - 1;
+      await dragOnCanvas(200, 100, 230, 140);
 
-      expect(stagings).toHaveBeenCalledWith(IMG2);
-      expect(onCanvas()).toHaveLength(0);
-      expect(listed()).toEqual([expect.objectContaining({ sentence: TOO_SMALL })]);
+      expect(boxes()).toHaveLength(at + 1);
+      expect(boxes()[at]).toMatchObject({ x1: 130, y1: 140, x2: 330, y2: 340 });
     });
 
-    it("is listed as resolved once the next box is kept", async () => {
-      await mountAndDraw(2);
-      expect(metaLine(areaEntrySaying(TOO_SMALL))).not.toMatch(/resolved/);
+    describe("at 25 percent zoom, where 1 screen px is 4 image px", () => {
+      const px = (screen: number) => screen / 0.25;
 
-      await drawBox(60);
+      async function mountZoomedOut() {
+        await mountValued();
+        act(() => useStore.getState().setView({ scale: 0.25, offset_x: 0, offset_y: 0 }));
+      }
 
-      expect(metaLine(areaEntrySaying(TOO_SMALL))).toMatch(/^Error, failure, .+, resolved$/);
+      it("draws a new box from a drag starting just outside the box just drawn", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 200);
+        const first = boxes().length - 1;
+        await dragOnCanvas(100 - px(5), 150, 100 - px(5) - px(10), 150 + px(10));
+        await dragOnCanvas(120, 150, 120, 150);
+        expect(focus()).toEqual({ kind: "box", index: first });
+        await dragOnCanvas(120, 100 - px(6), 120 + px(10), 100 - px(6) - px(10));
+
+        expect(boxes()).toHaveLength(first + 3);
+        expect(boxes()[first]).toMatchObject({ x1: 100, y1: 100, x2: 140, y2: 200 });
+      });
+
+      it("draws a new box from a drag starting 5 screen px right of the focused box, level with its top", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 100 + px(30), 100 + px(70));
+        const first = boxes().length - 1;
+        expect(focus()).toEqual({ kind: "box", index: first });
+        const right = 100 + px(30);
+        await dragOnCanvas(right + px(5), 100, right + px(15), 100 + px(20));
+
+        expect(boxes()).toHaveLength(first + 2);
+        expect(boxes()[first]).toMatchObject({ x1: 100, y1: 100, x2: right, y2: 100 + px(70) });
+        expect(boxes().at(-1)).toMatchObject({ x1: right + px(5), y1: 100 });
+      });
+
+      it("starts a new box at the center of a focused box 10 screen px a side, and focuses it by a click there", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 140);
+        const small = boxes().length - 1;
+        await dragOnCanvas(120, 120, 120 + px(10), 120 + px(10));
+        expect(boxes()).toHaveLength(small + 2);
+        expect(boxes()[small]).toMatchObject({ x1: 100, y1: 100, x2: 140, y2: 140 });
+
+        await dragOnCanvas(500, 500, 500, 500);
+        await dragOnCanvas(110, 110, 110, 110);
+        expect(focus()).toEqual({ kind: "box", index: small });
+      });
+
+      it("moves a focused box 10 screen px a side by a drag on its inner band", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 140, 140);
+        const small = boxes().length - 1;
+        await dragOnCanvas(104, 120, 104 + px(10), 120 + px(10));
+
+        expect(boxes()).toHaveLength(small + 1);
+        expect(boxes()[small]).toMatchObject({ x1: 140, y1: 140, x2: 180, y2: 180 });
+      });
     });
 
-    it("is listed counted twice and no longer resolved once a box is drawn too small after one was kept", async () => {
-      await mountAndDraw(2);
-      await drawBox(60);
-      expect(metaLine(areaEntrySaying(TOO_SMALL))).toMatch(/^Error, failure, .+, resolved$/);
+    it("steps to a box with the review strip's item button and takes a digit's value there", async () => {
+      await mountValued();
+      await dragOnCanvas(100, 100, 160, 220);
+      await dragOnCanvas(600, 300, 660, 420);
+      await dragOnCanvas(500, 500, 500, 500);
+      expect(focus()).toBeNull();
 
-      await drawBox(2, 300);
+      const next = screen.getByRole("button", { name: "Next item" });
+      fireEvent.click(next);
+      next.focus();
+      const stepped = focus();
+      expect(stepped).toMatchObject({ kind: "box" });
 
-      expect(useStore.getState().canvas.boxes).toHaveLength(1);
-      expect(onCanvas()[0]).toHaveTextContent(TOO_SMALL);
-      expect(metaLine(areaEntrySaying(TOO_SMALL))).toMatch(/^Error, failure, .+, 2 times$/);
+      pressHere("2");
+      const index = stepped?.kind === "box" ? stepped.index : -1;
+      expect(boxes()[index].attributes).toEqual({ [ATTRIBUTE]: VALUES[1] });
     });
 
-    it("is listed saying nothing of being resolved once the image changes", async () => {
-      await mountAndDraw(2);
+    it("draws each box in its value's color with the value written at it", async () => {
+      await mountValued();
+      pressHere("2");
+      await dragOnCanvas(100, 100, 160, 220);
+      await dragOnCanvas(500, 500, 500, 500);
 
-      act(() => changeSelection({ current_image_index: 1 }));
-      await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
-      await flush();
+      const strokes = drawnBoxes().map((r) => r.getAttribute("data-stroke"));
+      expect(strokes).toContain(SUBJECT_COLORS[1]);
+      expect(strokes).not.toContain(subjectColor(VALUED_SUBJECT));
+      expect(screen.getAllByTestId("k-text").map((t) => t.getAttribute("data-text"))).toContain(
+        VALUES[1],
+      );
+    });
 
-      expect(onCanvas()).toHaveLength(0);
-      expect(metaLine(areaEntrySaying(TOO_SMALL))).not.toMatch(/resolved/);
+    it("switches the outlines between subject and attribute value from the legend's Color by", async () => {
+      await mountValued();
+      pressHere("2");
+      await dragOnCanvas(100, 100, 160, 220);
+      await dragOnCanvas(500, 500, 500, 500);
+      const strokes = () => drawnBoxes().map((r) => r.getAttribute("data-stroke"));
+      fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+      const colorBy = screen.getByRole("group", { name: "Color by" });
+
+      fireEvent.click(within(colorBy).getByRole("button", { name: "Subject" }));
+      expect(strokes()).toContain(subjectColor(VALUED_SUBJECT));
+      expect(strokes()).not.toContain(SUBJECT_COLORS[1]);
+
+      fireEvent.click(within(colorBy).getByRole("button", { name: ATTRIBUTE }));
+      expect(within(colorBy).getByRole("button", { name: ATTRIBUTE })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(strokes()).toContain(SUBJECT_COLORS[1]);
     });
   });
 
@@ -2801,7 +2938,7 @@ describe("AnnotateTab labels show on the focused item only", () => {
     await frame();
     expect(labelsNamed(POINT_SUBJECT)).toHaveLength(0);
 
-    fireEvent.mouseDown(stage(), { clientX: 30, clientY: 30, button: 0 }); // press inside focuses
+    clickCanvas(30, 30); // a click inside focuses
     await flush();
     expect(labelsNamed(POINT_SUBJECT).length).toBeGreaterThan(0);
   });
@@ -3127,11 +3264,7 @@ describe("AnnotateTab review symbology", () => {
 
   it("focus is a halo under the item's own stroke, never a recolor", async () => {
     await mountReviewing();
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), {
-      clientX: 30,
-      clientY: 30,
-      button: 0,
-    });
+    clickCanvas(30, 30);
     await flush();
     const rects = screen.getAllByTestId("k-rect");
     const halo = rects.find((r) => r.getAttribute("data-stroke") === FOCUS_HALO.color)!;
@@ -3254,14 +3387,10 @@ describe("AnnotateTab review symbology", () => {
   /** The tool document's box a tool wrote, and its position among the canvas's boxes. */
   const TOOL_REF = LOADED.tool_two.boxes.findIndex((b) => b.authorship === "tool");
   const TOOL_BOX = LOADED.tool_two.boxes[TOOL_REF];
-  /** Press the middle of the box a tool wrote. */
+  /** Click the middle of the box a tool wrote. */
   const pressToolBox = async () => {
     const { x1, y1, x2, y2 } = TOOL_BOX;
-    fireEvent.mouseDown(screen.getByTestId("canvas-stage"), {
-      clientX: (x1 + x2) / 2,
-      clientY: (y1 + y2) / 2,
-      button: 0,
-    });
+    clickCanvas((x1 + x2) / 2, (y1 + y2) / 2);
     await flush();
   };
   /** Mount over the tool's document with its own photograph in view, so its saves are adopted. */
@@ -4300,7 +4429,7 @@ describe("AnnotateTab engine prompt", () => {
 });
 
 describe("AnnotateTab refusals on the canvas, each kind on its own line", () => {
-  const GESTURE = "Box too small to keep. Drag out a bigger area.";
+  const GESTURE = "Select a polygon to cut, then click two points on either side of it.";
   const RESIZED = "Box too small to keep; the resize was undone.";
   const PROMPT = "Could not propose: network down";
   const FIND = "Could not find: network down";
@@ -4335,12 +4464,19 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
     await flush();
   }
 
-  /** Refuse a box drawn below the minimum side, returning to the tool in use. */
+  /** Refuse a cut started with no polygon selected, returning to the tool in use, disarmed. */
   async function refuseGesture() {
     const tool = useStore.getState().gui.mode;
-    act(() => useStore.getState().setMode("box"));
-    await dragBox(100, 100, 2);
-    act(() => useStore.getState().setMode(tool));
+    act(() => {
+      useStore.getState().setMode("polygon");
+      useStore.getState().setCut(true);
+    });
+    fireEvent.click(stage(), { clientX: 500, clientY: 500, button: 0 });
+    await flush();
+    act(() => {
+      useStore.getState().setCut(false);
+      useStore.getState().setMode(tool);
+    });
   }
 
   /** Add a box, select it, and drag its bottom-right corner to (`to`, `to`), not released. */
@@ -4398,6 +4534,52 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
 
     expect(useStore.getState().canvas.boxes).toHaveLength(1);
     expect(standing()).toEqual([PROPOSALS]);
+  });
+
+  describe("a refused gesture as the notifications area lists it", () => {
+    /** Mount over the first image beside the notifications area and refuse a gesture there. */
+    async function mountAndRefuse() {
+      useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
+      render(
+        <>
+          <AnnotateTab />
+          <NotificationsPane />
+        </>,
+      );
+      await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+      await flush();
+      await refuseGesture();
+    }
+
+    it("is listed as resolved once the next box is kept", async () => {
+      await mountAndRefuse();
+      expect(metaLine(areaEntrySaying(GESTURE))).not.toMatch(/resolved/);
+
+      await dragBox(100, 100, 60);
+
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, resolved$/);
+    });
+
+    it("is listed counted twice and no longer resolved once a gesture is refused after a box was kept", async () => {
+      await mountAndRefuse();
+      await dragBox(100, 100, 60);
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, resolved$/);
+
+      await refuseGesture();
+
+      expect(useStore.getState().canvas.boxes).toHaveLength(1);
+      expect(onCanvas()[0]).toHaveTextContent(GESTURE);
+      expect(metaLine(areaEntrySaying(GESTURE))).toMatch(/^Error, failure, .+, 2 times$/);
+    });
+
+    it("is listed saying nothing of being resolved once the image changes", async () => {
+      await mountAndRefuse();
+
+      await stepTo(1, 2);
+
+      expect(onCanvas()).toHaveLength(0);
+      expect(metaLine(areaEntrySaying(GESTURE))).not.toMatch(/resolved/);
+    });
   });
 
   describe("a refused gesture leaves the canvas, and stays listed, when a gesture is kept", () => {
