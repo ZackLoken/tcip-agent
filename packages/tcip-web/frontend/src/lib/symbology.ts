@@ -232,47 +232,21 @@ export interface LegendRow {
   /** The focus halo row draws the halo around a neutral swatch. */
   halo?: boolean;
   text: string;
-  /** The subject a row names, when it names one (the row then opens its color picker). */
-  subject?: string;
 }
 
-/** The legend's rows, from the constants above: by `colorBy` "attribute", each value of each
- *  subject's first attribute and its unset color; then the match types while proposals are
- *  shown, else each subject colored by its own color; then the line styles and the focus halo. */
-export function legendRows(
-  registry: RegistrySubjects,
-  reviewing: boolean,
-  colorBy: ColorBy,
-): LegendRow[] {
-  const subjects = Object.keys(registry);
-  const byValue = (name: string) =>
-    colorBy === "attribute" ? firstAttribute(registry, name) : null;
-  const values: LegendRow[] = subjects.flatMap((name) => {
-    const attribute = byValue(name);
-    if (!attribute) return [];
-    return [...attribute.values, undefined].map((value) => ({
-      color: valueColor(attribute.values, value),
-      style: "solid",
-      text: `${attribute.name}: ${value ?? "unset"}`,
-    }));
-  });
-  const colors: LegendRow[] = reviewing
+/** The legend's rows, from the constants above: the match types while proposals or predictions
+ *  are drawn, then the line styles and the focus halo. Subject and value colors are the Subjects
+ *  pane's to show. */
+export function legendRows(reviewing: boolean): LegendRow[] {
+  const matches: LegendRow[] = reviewing
     ? MATCH_TYPES.map((match) => ({
         color: MATCH_COLORS[match],
         style: "solid",
         text: MATCH_WORDS[match],
       }))
-    : subjects
-        .filter((name) => !byValue(name))
-        .map((name) => ({
-          color: subjectColor(name),
-          style: "solid",
-          text: name,
-          subject: name,
-        }));
+    : [];
   return [
-    ...values,
-    ...colors,
+    ...matches,
     { color: "currentColor", style: "solid", text: "Solid: confirmed" },
     { color: "currentColor", style: "dotted", text: "Dotted: proposed" },
     { color: "currentColor", style: "solid", halo: true, text: "Halo: selected" },

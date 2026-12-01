@@ -1262,7 +1262,7 @@ describe("AnnotateTab image states", () => {
 });
 
 describe("AnnotateTab legend keyboard access", () => {
-  it("opens the legend by keyboard and reaches a subject row on the following Tab", async () => {
+  it("opens the legend by keyboard, its rows following the button", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
@@ -1273,22 +1273,19 @@ describe("AnnotateTab legend keyboard access", () => {
     fireEvent.click(legendButton);
     expect(legendButton).toHaveAttribute("aria-expanded", "true");
 
-    const subjectRow = screen.getByRole("button", { name: SUBJECT });
-    expect(subjectRow).toBeInTheDocument();
-    // DOM order: the panel follows the button, so a forward Tab from it reaches the row.
+    const firstRow = screen.getByText("Solid: confirmed");
     expect(
-      legendButton.compareDocumentPosition(subjectRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+      legendButton.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
-  it("opens the color picker as a labeled dialog with a named hex input", async () => {
+  it("opens a subject's color picker from the Subjects pane as a labeled dialog with a named hex input", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
     await flush();
 
-    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT }));
+    fireEvent.click(screen.getByRole("button", { name: `Change ${SUBJECT} color` }));
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
@@ -1776,8 +1773,9 @@ describe("AnnotateTab labels written by the agent", () => {
 });
 
 describe("AnnotateTab legend", () => {
-  it("lists the subjects until proposals are shown, then the match types", async () => {
-    useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
+  it("lists the match types while proposals are shown and no subject or value row, shown or not", async () => {
+    const valued = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
+    useStore.getState().setRegistry({ ...registryOf(SUBJECT), ...valued }, UNSTORED);
     const proposalsSpy = withBucket();
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
@@ -1786,16 +1784,17 @@ describe("AnnotateTab legend", () => {
     await flush();
 
     // The legend button is hover-revealed, so query its content directly.
-    const legend = within(document.getElementById("annotate-legend-panel")!);
-    for (const match of MATCH_TYPES) {
-      expect(legend.getByText(MATCH_WORDS[match])).toBeInTheDocument();
-    }
-    expect(legend.queryByRole("button", { name: SUBJECT })).not.toBeInTheDocument();
+    const panel = document.getElementById("annotate-legend-panel")!;
+    const legend = within(panel);
+    const rowTexts = () => Array.from(panel.querySelectorAll("li"), (li) => li.textContent);
+    const styles = ["Solid: confirmed", "Dotted: proposed", "Halo: selected"];
+    expect(rowTexts()).toEqual([...MATCH_TYPES.map((match) => MATCH_WORDS[match]), ...styles]);
+    expect(legend.queryByRole("group", { name: "Color by" })).toBeNull();
 
     toggleProposals();
     await flush();
-    expect(legend.getByRole("button", { name: SUBJECT })).toBeInTheDocument();
-    expect(legend.queryByText(MATCH_WORDS.matched)).not.toBeInTheDocument();
+    expect(rowTexts()).toEqual(styles);
+    expect(legend.queryByRole("button")).toBeNull();
   });
 
   it("a recolored subject's box stroke and the pushed canvas_meta swatch both follow", async () => {
@@ -1807,7 +1806,7 @@ describe("AnnotateTab legend", () => {
     act(addBox);
     expect(screen.getByTestId("k-rect")).toHaveAttribute("data-stroke", subjectColor(SUBJECT));
 
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT }));
+    fireEvent.click(screen.getByRole("button", { name: `Change ${SUBJECT} color` }));
     const hexInput = screen.getByRole("textbox", { name: "hex color" });
     fireEvent.change(hexInput, { target: { value: "#123456" } });
     fireEvent.keyDown(hexInput, { key: "Enter" });
