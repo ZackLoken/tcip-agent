@@ -23,11 +23,16 @@ def answered_admission() -> Iterator[None]:
     No regular file at the checkpoint's location
     (:class:`~tcip_mcp.model_registry.CheckpointNotFoundError`) answers 404, a refusal
     (``ValueError``) 400, any other store error 409 (:func:`registry_unreadable`), and an
-    operating-system error 409 as "could not read:" followed by the error's own text. A busy store
-    and a version conflict propagate to the app's own handlers.
+    operating-system error 409 as "could not read:" followed by the error's own text. A busy store,
+    a lost store and a version conflict propagate to the app's own handlers.
     """
     from tcip_mcp.model_registry import CheckpointNotFoundError
-    from tcip_store import StoreBusyError, StoreError, VersionConflictError
+    from tcip_store import (
+        StoreBusyError,
+        StoreError,
+        StoreLostError,
+        VersionConflictError,
+    )
 
     try:
         yield
@@ -35,7 +40,7 @@ def answered_admission() -> Iterator[None]:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    except (StoreBusyError, VersionConflictError):
+    except (StoreBusyError, StoreLostError, VersionConflictError):
         raise
     except StoreError as exc:
         raise registry_unreadable(exc) from exc
