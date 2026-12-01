@@ -685,6 +685,8 @@ describe("AnnotateToolbar on one line", () => {
     more: 56,
   };
   const COMPACT: Record<string, number> = { tools: 96, name: 230, help: 30 };
+  /** Prompt armed, its phrase box, Find and Propose beside the toggle. */
+  const ARMED_PROMPT = 400;
   let rowWidth = 0;
   let resized: ResizeObserverCallback[] = [];
 
@@ -723,7 +725,9 @@ describe("AnnotateToolbar on one line", () => {
         ? 0
         : key.startsWith("divider")
           ? 1
-          : (compact(this) ? COMPACT : FULL)[key];
+          : key === "prompt" && this.querySelector('[aria-label="Phrase"]')
+            ? ARMED_PROMPT
+            : (compact(this) ? COMPACT : FULL)[key];
       return {
         width,
         height: 30,
@@ -748,6 +752,9 @@ describe("AnnotateToolbar on one line", () => {
     act(() => resized.forEach((callback) => callback([], {} as ResizeObserver)));
   }
 
+  /** Whether the control `key` names stands on the row, which an open More menu does not hold. */
+  const onRow = (key: string) => document.querySelector(`[data-fit="${key}"]`) !== null;
+
   /** The steps the row shows taken, sorted by name. */
   function taken(): string[] {
     const name = currentName();
@@ -755,11 +762,10 @@ describe("AnnotateToolbar on one line", () => {
       ["help", screen.getByRole("button", { name: "Help" }).textContent === "?"],
       ["tools", screen.getByRole("button", { name: "Point" }).textContent === ""],
       ["name", !!screen.getByTitle(name).style.maxWidth],
-      ["prompt", screen.queryByRole("group", { name: "Prompt" }) === null],
-      ["bands", screen.queryByLabelText("R band") === null],
-      ["images", screen.queryByRole("combobox", { name: "Images" }) === null],
-      ["edit", screen.queryByRole("button", { name: "Edit" }) === null],
-      ["view", screen.queryByRole("button", { name: "View" }) === null],
+      ...["prompt", "bands", "images", "edit", "view"].map((key): [string, boolean] => [
+        key,
+        !onRow(key),
+      ]),
     ];
     return steps
       .filter(([, on]) => on)
@@ -802,6 +808,34 @@ describe("AnnotateToolbar on one line", () => {
     narrowTo(400);
     expect(taken()).toEqual([...order, "bands"].sort());
     narrowTo(2000);
+    expect(taken()).toEqual(["bands"]);
+  });
+
+  it("folds Prompt once armed past the row's room, and brings it back once disarmed in More", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(NO_BAND_CHOICE);
+    const full =
+      2 +
+      Object.entries(FULL).reduce(
+        (sum, [key, w]) => (key === "bands" || key === "more" ? sum : sum + w),
+        0,
+      );
+    narrowTo(full + 10);
+    expect(taken()).toEqual(["bands"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Prompt" }));
+    narrowTo(full + 10);
+    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Prompt" })).getByRole("button", {
+        name: "Prompt",
+      }),
+    );
+    narrowTo(full + 10);
+    expect(useStore.getState().annotateUi.prompt).toBe(false);
     expect(taken()).toEqual(["bands"]);
   });
 

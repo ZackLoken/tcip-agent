@@ -4,16 +4,19 @@
  * what is left fits; as it widens it takes them back. Each control is a direct child of the row
  * carrying its key in `data-fit`, the overflow menu's button under `FIT_MORE`. Widths are measured
  * once rendered, in each form a control has been seen in, and again whenever the row or a control
- * resizes.
+ * resizes or a step's form changes.
  */
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** One step the row takes as it narrows: shrink the control `key` names, or with `fold` move it
- *  into the overflow menu. */
+ *  into the overflow menu. `form` names the state the control's width depends on besides the step
+ *  (Prompt armed or not, say): widths are kept per form, so a control whose form changed while
+ *  folded is measured again on the row rather than held at its width in the old form. */
 export interface FitStep {
   key: string;
   fold: boolean;
+  form?: string;
 }
 
 /** The `data-fit` key of the overflow menu's button, shown while a step folds a control. */
@@ -67,7 +70,7 @@ export function useRowFit(steps: readonly FitStep[]): {
   stepsRef.current = steps;
   const levelRef = useRef(level);
   levelRef.current = level;
-  const signature = steps.map((s) => s.key).join(" ");
+  const signature = steps.map((s) => `${s.key}:${s.form ?? ""}`).join(" ");
 
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -82,19 +85,21 @@ export function useRowFit(steps: readonly FitStep[]): {
         (parseFloat(style.paddingRight) || 0);
       const gap = parseFloat(style.columnGap) || 0;
       const keys = new Set(current.filter((s) => s.fold).map((s) => s.key));
+      const formOf = (key: string, shrunk: boolean) =>
+        [key, shrunk ? "shrunk" : "", current.find((s) => s.key === key)?.form ?? ""].join(" ");
       for (const child of Array.from(row.children)) {
         const key = child instanceof HTMLElement ? child.dataset.fit : undefined;
         if (!key) continue;
         if (key !== FIT_MORE) keys.add(key);
         const shrunk = applied.some((s) => s.key === key && !s.fold);
-        widths.current.set(`${key}${shrunk ? " shrunk" : ""}`, child.getBoundingClientRect().width);
+        widths.current.set(formOf(key, shrunk), child.getBoundingClientRect().width);
       }
       const next = fitLevel({
         available,
         gap,
         steps: current,
         keys,
-        width: (key, shrunk) => widths.current.get(`${key}${shrunk ? " shrunk" : ""}`),
+        width: (key, shrunk) => widths.current.get(formOf(key, shrunk)),
       });
       if (next !== levelRef.current) setLevel(next);
     };

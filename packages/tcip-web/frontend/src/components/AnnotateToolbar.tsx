@@ -138,7 +138,11 @@ export function AnnotateToolbar({
     { key: "help", fold: false },
     { key: "tools", fold: false },
     { key: "name", fold: false },
-    { key: "prompt", fold: true },
+    {
+      key: "prompt",
+      fold: true,
+      form: `${annotateUi.prompt ? "armed" : "idle"} ${proposing ? "proposing" : ""}`,
+    },
     ...(bands ? [{ key: "bands", fold: true }] : []),
     ...(dataset ? [{ key: "images", fold: true }] : []),
     { key: "edit", fold: true },
@@ -413,24 +417,28 @@ export function AnnotateToolbar({
           {fit.shrunk("help") ? "?" : "Help"}
         </button>
 
-        {folds.length > 0 && (
-          <div data-fit={FIT_MORE} className="shrink-0">
-            <MenuButton
-              label="More"
-              title="The toolbar's controls that do not fit on its line"
-              pressed={folds.some((f) => f.active)}
-              alignEnd
-            >
-              {(close) => (
-                <div className="flex w-max max-w-[min(26rem,90vw)] flex-col gap-2 px-2 py-1">
-                  {folds.map((f) => (
-                    <div key={f.key}>{f.render(close)}</div>
-                  ))}
-                </div>
-              )}
-            </MenuButton>
-          </div>
-        )}
+        {/* Mounted while hidden, so an open More stays open while the row measures a folded
+            control's new form on the line. */}
+        <div
+          data-fit={folds.length > 0 ? FIT_MORE : undefined}
+          hidden={folds.length === 0}
+          className="shrink-0"
+        >
+          <MenuButton
+            label="More"
+            title="The toolbar's controls that do not fit on its line"
+            pressed={folds.some((f) => f.active)}
+            alignEnd
+          >
+            {(close) => (
+              <div className="flex w-max max-w-[min(26rem,90vw)] flex-col gap-2 px-2 py-1">
+                {folds.map((f) => (
+                  <div key={f.key}>{f.render(close)}</div>
+                ))}
+              </div>
+            )}
+          </MenuButton>
+        </div>
       </div>
     </div>
   );
