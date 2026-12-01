@@ -178,10 +178,10 @@ class OrdinalHead(BaseHead):
     def decode(
         self, outputs: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
-        """Return each sample's predicted rank, cumulative probabilities and confidence.
+        """Return each sample's predicted rank, cumulative probabilities, confidence and marginals.
 
-        The rank is the count of cumulative probabilities above 0.5; the confidence is the
-        marginal probability of that rank.
+        The rank is the count of cumulative probabilities above 0.5; the marginals are each rank's
+        probability, ``[B, num_ranks]``, and the confidence is the predicted rank's.
         """
         logits = outputs["logits"]
         probs = torch.sigmoid(logits)  # P(Y > k | Y > k-1) per rank
@@ -203,7 +203,8 @@ class OrdinalHead(BaseHead):
         return {
             self.target_key: predicted_ranks,
             "cumulative_probs": cum_probs,
-            "confidences": confidences,
+            CONFIDENCES: confidences,
+            PROBABILITIES: p_eq,
         }
 
 

@@ -11,6 +11,14 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from tcip_mcp.pipelines.components.heads import OrdinalHead
+from tcip_mcp.pipelines.eval_output import (
+    CONFIDENCES,
+    PREDICTION_KEY,
+    PROBABILITIES,
+    compose,
+)
+
 if TYPE_CHECKING:
     from tcip_mcp.pipelines.inference.generic_predictor import (
         GenericPredictor,
@@ -38,14 +46,93 @@ class EmptyThenLowDetector(torch.nn.Module):
         ]
 
 
+def _composed_classification(
+    *probabilities: list[list[float]],
+) -> dict[str, torch.Tensor]:
+    """Return the composed evaluation output of one classification head per ``probabilities``.
+
+    Each head's decode carries its ``[B, C]`` probabilities, each sample's argmax label and the
+    probability at it.
+    """
+    decoded = []
+    for rows in probabilities:
+        probs = torch.tensor(rows)
+        decoded.append(
+            {
+                PREDICTION_KEY["classification"]: probs.argmax(dim=1),
+                CONFIDENCES: probs.max(dim=1).values,
+                PROBABILITIES: probs,
+            }
+        )
+    return compose(decoded)
+
+
 class TwoHeadClassifier(torch.nn.Module):
-    """Two classification heads with fixed logits."""
+    """Two classification heads with fixed probabilities.
+
+    They are the softmaxes of logits [2, 0] and [0, 0].
+    """
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
-        return {
-            "head0_logits": torch.tensor([[2.0, 0.0]]),
-            "head1_logits": torch.tensor([[0.0, 0.0]]),
-        }
+        return _composed_classification(
+            torch.softmax(torch.tensor([[2.0, 0.0]]), dim=1).tolist(),
+            [[0.5, 0.5]],
+        )
+
+
+class QuarterClassifier(torch.nn.Module):
+    """One classification head whose fixed probabilities are ``[0.5, 0.25, 0.25]``."""
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        return _composed_classification([[0.5, 0.25, 0.25]])
+
+
+SEMANTIC_PIXELS = (
+    ((0.5, 0.25, 0.25), (0.25, 0.5, 0.25), (0.8, 0.1, 0.1), (0.25, 0.25, 0.5)),
+    ((0.1, 0.8, 0.1), (0.5, 0.25, 0.25), (0.25, 0.5, 0.25), (0.25, 0.25, 0.5)),
+)
+"""The class probabilities at each pixel of a 2-high, 4-wide map over three classes, by row."""
+
+
+class FixedSemanticSegmenter(torch.nn.Module):
+    """One semantic head whose fixed probabilities are :data:`SEMANTIC_PIXELS`, ``[1, 3, 2, 4]``.
+
+    Its decode also carries each pixel's argmax class, int64 ``[1, 2, 4]``.
+    """
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        probs = torch.tensor(SEMANTIC_PIXELS).permute(2, 0, 1).unsqueeze(0)
+        return compose(
+            [
+                {
+                    PREDICTION_KEY["semantic_seg"]: probs.argmax(dim=1),
+                    PROBABILITIES: probs,
+                }
+            ]
+        )
+
+
+ORDINAL_CONDITIONALS = (0.75, 0.75, 0.25)
+"""The fixed conditionals ``P(Y > k | Y > k-1)`` of :class:`FixedOrdinal`'s four ranks."""
+
+
+class FixedOrdinal(torch.nn.Module):
+    """The shipped ordinal head's decode, composed, of fixed :data:`ORDINAL_CONDITIONALS`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.head = OrdinalHead(1, len(ORDINAL_CONDITIONALS) + 1)
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        logits = torch.logit(torch.tensor([ORDINAL_CONDITIONALS]))
+        return compose([self.head.decode({"logits": logits})])
+
+
+class FixedRegressor(torch.nn.Module):
+    """One regression head whose fixed value is 0.42."""
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        return compose([{PREDICTION_KEY["regression"]: torch.tensor([0.42])}])
 
 
 class ConvBackbone(torch.nn.Module):
@@ -91,6 +178,22 @@ def build_two_head(**_: object) -> torch.nn.Module:
     return TwoHeadClassifier()
 
 
+def build_quarter_classifier(**_: object) -> torch.nn.Module:
+    return QuarterClassifier()
+
+
+def build_fixed_semantic(**_: object) -> torch.nn.Module:
+    return FixedSemanticSegmenter()
+
+
+def build_fixed_ordinal(**_: object) -> torch.nn.Module:
+    return FixedOrdinal()
+
+
+def build_fixed_regressor(**_: object) -> torch.nn.Module:
+    return FixedRegressor()
+
+
 def build_conv_backbone(**_: object) -> torch.nn.Module:
     return ConvBackbone()
 
@@ -103,17 +206,16 @@ def build_linear(**_: object) -> torch.nn.Module:
     return torch.nn.Linear(3, 3)
 
 
-def predictor_for(tmp_path: Path, builder: str, task: str) -> GenericPredictor:
+def predictor_for(
+    tmp_path: Path, builder: str, task: str, data: dict | None = None
+) -> GenericPredictor:
     """Return a ``GenericPredictor`` over a registered checkpoint of ``scorer_models:<builder>``.
 
     A ``task`` run over the builder completes and registers the checkpoint, which is loaded
-    through ``load_registered_checkpoint``.
+    through ``load_registered_checkpoint``; ``data`` is :func:`predictor_over`'s.
     """
-    from tcip_mcp.model_registry import load_registered_checkpoint
-    from tcip_mcp.pipelines.inference.generic_predictor import GenericPredictor
     from tests import REPO_ROOT
     from tests._chain_fixtures import BESPOKE_MODELS, FRAME_STATISTICS
-    from tests._verified_checkpoint_fixtures import registered_checkpoint
 
     src = {
         "builder": f"scorer_models:{builder}",
@@ -125,7 +227,24 @@ def predictor_for(tmp_path: Path, builder: str, task: str) -> GenericPredictor:
         "task": task,
         "normalization": FRAME_STATISTICS,
     }
-    path = registered_checkpoint(tmp_path, model_source=src)
+    return predictor_over(tmp_path, src, data)
+
+
+def predictor_over(
+    tmp_path: Path, model_source: dict, data: dict | None = None
+) -> GenericPredictor:
+    """Return a ``GenericPredictor`` over the checkpoint a run of ``model_source`` registers.
+
+    The run is ``finished_run``'s under ``tmp_path``, over ``data`` when given (a semantic
+    segmentation run names its masks there) and its own frames otherwise.
+    """
+    from tcip_mcp.model_registry import load_registered_checkpoint
+    from tcip_mcp.pipelines.inference.generic_predictor import GenericPredictor
+    from tests._verified_checkpoint_fixtures import registered_checkpoint
+
+    path = registered_checkpoint(
+        tmp_path, model_source=model_source, data=data
+    )
     return GenericPredictor(
         load_registered_checkpoint(path, project=tmp_path), device="cpu"
     )
