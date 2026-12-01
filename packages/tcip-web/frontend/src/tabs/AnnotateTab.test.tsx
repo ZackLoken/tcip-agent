@@ -2692,6 +2692,19 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
         expect(boxes()[first]).toMatchObject({ x1: 100, y1: 100, x2: 140, y2: 200 });
       });
 
+      it("draws a new box from a drag starting 5 screen px right of the focused box, level with its top", async () => {
+        await mountZoomedOut();
+        await dragOnCanvas(100, 100, 100 + px(30), 100 + px(70));
+        const first = boxes().length - 1;
+        expect(focus()).toEqual({ kind: "box", index: first });
+        const right = 100 + px(30);
+        await dragOnCanvas(right + px(5), 100, right + px(15), 100 + px(20));
+
+        expect(boxes()).toHaveLength(first + 2);
+        expect(boxes()[first]).toMatchObject({ x1: 100, y1: 100, x2: right, y2: 100 + px(70) });
+        expect(boxes().at(-1)).toMatchObject({ x1: right + px(5), y1: 100 });
+      });
+
       it("starts a new box at the center of a focused box 10 screen px a side, and focuses it by a click there", async () => {
         await mountZoomedOut();
         await dragOnCanvas(100, 100, 140, 140);

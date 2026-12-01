@@ -34,7 +34,7 @@ const MOUSE: Shortcut[] = [
   { key: "Click a box", desc: "Select it (box mode); click empty canvas to clear the selection" },
   {
     key: "Drag an outline",
-    desc: "Move the selected box by its outline; drag a corner to resize it",
+    desc: "Move the selected box by the band just inside its outline; drag a corner from inside the box to resize it",
   },
   { key: "Click", desc: "Place a point (point mode); press and drag a placed point to move it" },
   { key: "Double-click", desc: "Close current polygon (polygon mode)" },

@@ -20,15 +20,16 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const CORNER_SHARE = 1 / 3;
 const BAND_SHARE = 1 / 4;
 
-/** What a mouse-down at (x, y) grabs. On a box: the nearest corner within the smaller of `tol`
- *  and a third of its shorter side, else a band inside its edge as wide as the smaller of `tol`
- *  and a quarter of that side (move), else nothing, so outside the box nothing but a corner grabs
- *  it and its interior is free for a new box. On a polygon: the nearest vertex within `tol`, else
- *  its body (move), else nothing. Nearest, not first within tolerance, so small boxes and dense
- *  polygons hand you the corner you aimed at. */
+/** What a mouse-down at (x, y) grabs. On a box, only a press inside or on it grabs anything: the
+ *  nearest corner within the smaller of `tol` and a third of its shorter side, else a band inside
+ *  its edge as wide as the smaller of `tol` and a quarter of that side (move), else nothing, so
+ *  its interior and everything outside it are free for a new box. On a polygon: the nearest
+ *  vertex within `tol`, else its body (move), else nothing. Nearest, not first within tolerance,
+ *  so small boxes and dense polygons hand you the corner you aimed at. */
 export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number): EditDrag | null {
   if (shape.kind === "box") {
     const [x1, y1, x2, y2] = shape.box;
+    if (x < x1 || x > x2 || y < y1 || y > y2) return null;
     const side = Math.min(x2 - x1, y2 - y1);
     const corners: [number, number][] = [
       [x1, y1],
@@ -49,10 +50,8 @@ export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number)
       const [ax, ay] = corners[(best + 2) % 4]; // the opposite corner stays anchored
       return { mode: "corner", ax, ay };
     }
-    const inside = x >= x1 && x <= x2 && y >= y1 && y <= y2;
     const toEdge = Math.min(x - x1, x2 - x, y - y1, y2 - y);
-    const onBand = inside && toEdge <= Math.min(tol, side * BAND_SHARE);
-    return onBand ? { mode: "move", lastX: x, lastY: y } : null;
+    return toEdge <= Math.min(tol, side * BAND_SHARE) ? { mode: "move", lastX: x, lastY: y } : null;
   }
   let best = -1;
   let bestDist = tol;

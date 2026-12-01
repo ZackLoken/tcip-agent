@@ -22,6 +22,19 @@ describe("hitTestEdit", () => {
     expect(hitTestEdit(small, 1020, 1050, tol)).toBeNull();
   });
 
+  it("grabs a corner only from inside or on the box, never from just outside it", () => {
+    // 30 by 70 screen px at 25 percent zoom; its corner radius is the tolerance, 8 screen px.
+    const b = box([1000, 1000, 1120, 1280]);
+    const tol = 8 / 0.25;
+    const out = 5 / 0.25;
+    expect(hitTestEdit(b, 1120 + out, 1000, tol)).toBeNull();
+    expect(hitTestEdit(b, 1120, 1000 - out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1120 + out, 1000 - out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1000 - out, 1280 + out, tol)).toBeNull();
+    expect(hitTestEdit(b, 1116, 1004, tol)).toEqual({ mode: "corner", ax: 1000, ay: 1280 });
+    expect(hitTestEdit(b, 1120, 1000, tol)).toEqual({ mode: "corner", ax: 1000, ay: 1280 });
+  });
+
   it("moves a small box by a band inside its edge and keeps an interior free", () => {
     // 40 by 40 image px at 25 percent zoom, 10 screen px a side.
     const small = box([1000, 1000, 1040, 1040]);
