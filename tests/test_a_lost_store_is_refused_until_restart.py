@@ -185,8 +185,8 @@ def test_a_root_under_a_held_root_whose_database_is_gone_is_refused_and_marks_it
 class _FailingRead(SqliteBackend):
     """A backend whose next record read raises ``failure`` once, when one is set.
 
-    The error is built by hand: issue 664's virtual-disk and physical-drive runs are the evidence
-    that a removed volume raises the driver's I/O family on a held connection.
+    The error is built by hand: only the removal of a real volume makes the driver raise its I/O
+    family on a held connection, and no test here can remove one.
     """
 
     def __init__(self) -> None:

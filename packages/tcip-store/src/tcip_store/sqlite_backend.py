@@ -487,13 +487,9 @@ class SqliteBackend:
         (:func:`_driver_error`); its primary code in :data:`_LOST_CODES` marks a held root.
         """
         driver = _driver_error(exc)
+        if driver is not None and _primary_code(driver) in _LOST_CODES:
+            self._lose(root, str(driver))
         with self._guard:
-            if (
-                driver is not None
-                and _primary_code(driver) in _LOST_CODES
-                and root in self._held
-            ):
-                self._lost.setdefault(root, (self._held[root], str(driver)))
             return self._lost_refusal(root)
 
     def _lose_above(self, root: str) -> None:
