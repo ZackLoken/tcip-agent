@@ -62,7 +62,7 @@ class BackboneWrapper(nn.Module):
         self.out_channels = out_channels
         self.num_stages = len(out_channels)
         self._feature_keys = feature_keys
-        self._frozen: list[nn.Module] = []
+        self._held: list[nn.Module] = []
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         """Extract multi-scale features.
@@ -92,12 +92,13 @@ class BackboneWrapper(nn.Module):
         return dict(zip(keys, feats))
 
     def freeze_to(self, stage: int) -> None:
-        """Freeze every layer up to (exclusive) *stage*, its weights and its statistics.
+        """Freeze every layer up to (exclusive) *stage*, its weights and its stored statistics.
 
         ``stage=0`` freezes nothing; ``stage=self.num_stages`` freezes the entire backbone. A
-        frozen layer's parameters stop taking gradients and the layer is held in evaluation mode,
-        through this call and every later ``train()``, so its normalization statistics stay as
-        they were and its dropout is inactive; the layers a previous call froze are released.
+        frozen layer's parameters stop taking gradients, and each module under it that directly
+        owns a buffer is held in evaluation mode, through this call and every later ``train()``,
+        so its running statistics stay as they were; every other frozen module keeps the mode
+        ``train()`` gives it. The layers a previous call froze are released.
         """
         if stage <= 0:
             frozen: list[nn.Module] = []
@@ -114,16 +115,22 @@ class BackboneWrapper(nn.Module):
         for module in frozen:
             for p in module.parameters():
                 p.requires_grad = False
-        self._frozen = frozen
+        held = {
+            id(sub): sub
+            for module in frozen
+            for sub in module.modules()
+            if next(sub.buffers(recurse=False), None) is not None
+        }
+        self._held = list(held.values())
         self.train(self.training)
 
     def train(self, mode: bool = True) -> BackboneWrapper:
-        """Set the training mode as ``nn.Module.train`` does, the frozen layers held in evaluation.
+        """Set the training mode as ``nn.Module.train`` does, the frozen buffer owners held in eval.
 
         Returns this wrapper.
         """
         super().train(mode)
-        for module in self._frozen:
+        for module in self._held:
             module.eval()
         return self
 

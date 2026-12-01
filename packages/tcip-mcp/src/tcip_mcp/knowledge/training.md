@@ -29,11 +29,10 @@ states its own freeze depth, its `rationale` and, optionally, its own
 `gradient_accumulation_steps`. A nonzero `freeze_to` freezes through the model's own
 `freeze_backbone(stage)`, a negative one up to the `num_stages` its `backbone` declares; a model
 exposing neither is refused by name rather than trained unfrozen, and a non-decreasing trainable
-set is enforced across stages. A frozen stage holds its layers' weights and statistics: a layer
-`BackboneWrapper.freeze_to` freezes stays in evaluation mode across every `train()` call, so its
-normalization statistics stay as they were and its dropout is off, until a stage at `0` releases
-it through `freeze_backbone(0)`, and a model freezing by its own means gives the same only by
-holding its frozen layers in evaluation mode across `train()` and releasing them on that call. Learning rate is not per-stage: the top-level `optimizer` block's
+set is enforced across stages. While a stage freezes layers through the platform's
+`BackboneWrapper`, those layers' weights and stored statistics do not change, until a stage of
+`freeze_to: 0` releases them; a model that freezes by its own means owes the same.
+Learning rate is not per-stage: the top-level `optimizer` block's
 `backbone_lr`/`head_lr` are stated for the first stage's target effective batch (a per-stage `lr`
 key is refused by name). The model's own `get_param_groups(backbone_lr, head_lr)` places them
 when it defines one, each group stating its own `lr` and a `name` no other group holds, exactly
