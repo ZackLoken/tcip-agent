@@ -7,8 +7,9 @@ import {
   setSubjectColorOverride,
   useSubjectColors,
 } from "@/lib/subjectColors";
-import { CASING, FOCUS_HALO, legendRows, type LegendRow } from "@/lib/symbology";
+import { CASING, coloringAttribute, FOCUS_HALO, legendRows, type LegendRow } from "@/lib/symbology";
 import { useStore } from "@/store";
+import type { ColorBy } from "@/store/types";
 
 /** One row's swatch, drawn with the row's own color and line style on its casing, haloed for the
  *  focus row. */
@@ -29,16 +30,27 @@ function Swatch({ row }: { row: LegendRow }) {
 }
 
 /** Legend, anchored lower-left of the canvas: reveals on hover, on keyboard focus within it, or
- *  by toggling the Legend button. Its rows come from the symbology's own constants: the review
- *  statuses while proposals are shown, else the dataset's subjects (a subject row opens this
- *  browser's color picker), then the line styles and the focus halo. */
+ *  by toggling the Legend button. Where a subject declares an attribute it opens on "Color by",
+ *  which switches the outlines between subject and attribute value. Its rows come from the
+ *  symbology's own constants: each attribute value colored by, then the review statuses while
+ *  proposals are shown, else the dataset's other subjects (a subject row opens this browser's
+ *  color picker), then the line styles and the focus halo. */
 export function AnnotateLegend({ reviewing }: { reviewing: boolean }) {
   const registry = useStore((s) => s.registry.subjects);
+  const colorBy = useStore((s) => s.colorBy);
+  const setColorBy = useStore((s) => s.setColorBy);
   useSubjectColors(); // re-render on a recolor so the swatches below never show a stale color
   const [pickerSubject, setPickerSubject] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const panelId = "annotate-legend-panel";
-  const rows = legendRows(Object.keys(registry), reviewing);
+  const rows = legendRows(registry, reviewing, colorBy);
+  const attributes = [
+    ...new Set(Object.keys(registry).map((name) => coloringAttribute(registry, name)?.name)),
+  ].filter((name) => name !== undefined);
+  const choices: { colorBy: ColorBy; text: string }[] = [
+    { colorBy: "subject", text: "Subject" },
+    { colorBy: "attribute", text: attributes.length === 1 ? attributes[0] : "Attribute value" },
+  ];
   return (
     <div className="group absolute bottom-3 left-3 z-20">
       <button
@@ -58,6 +70,29 @@ export function AnnotateLegend({ reviewing }: { reviewing: boolean }) {
         }
       >
         <h4 className="mb-2 font-semibold text-tcip-fg">Legend</h4>
+        {attributes.length > 0 && (
+          <div role="radiogroup" aria-label="Color by" className="mb-3 flex items-center gap-2">
+            <span className="text-tcip-muted">Color by</span>
+            <div className="inline-flex gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
+              {choices.map((choice) => (
+                <button
+                  key={choice.colorBy}
+                  type="button"
+                  role="radio"
+                  aria-checked={colorBy === choice.colorBy}
+                  onClick={() => setColorBy(choice.colorBy)}
+                  className={`rounded-[4px] px-2 py-0.5 font-semibold transition-colors ${
+                    colorBy === choice.colorBy
+                      ? "bg-tcip-accent text-white"
+                      : "text-tcip-muted hover:text-tcip-fg"
+                  }`}
+                >
+                  {choice.text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <ul className="space-y-1.5">
           {rows.map((row) =>
             row.subject ? (

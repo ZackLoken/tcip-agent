@@ -1,12 +1,14 @@
 /**
  * The Annotate canvas' symbology, one rule per channel, stated once for the overlays, the legend
- * and the agent's canvas mirror: line style says whose shape it is, outline color says match
- * type while proposals are shown and subject otherwise, every outline sits on a dark casing,
+ * and the agent's canvas mirror: line style says whose shape it is, outline color says an
+ * annotation's attribute value where the person colors by it and its subject declares one, else
+ * match type while proposals are shown and subject otherwise, every outline sits on a dark casing,
  * focus is a halo under the item's own stroke, and line widths derive from the zoom.
  */
 
-import { subjectColor } from "@/api/subjects";
-import type { Authorship, ServedProposal } from "@/api/types.generated";
+import { SUBJECT_COLORS, subjectColor } from "@/api/subjects";
+import type { Authorship, RegistrySubjects, ServedProposal } from "@/api/types.generated";
+import type { CanvasAnnotation, ColorBy } from "@/store/types";
 
 /** Whose shape it is: a person's (or one a person accepted) draws solid, a tool's unaccepted
  *  shape, one with no recorded producer and every proposal draw dotted. */
@@ -105,6 +107,57 @@ export function outlineColor(subject: string, match: MatchType | null): string {
   return match === null ? subjectColor(subject) : MATCH_COLORS[match];
 }
 
+/** The outline of an annotation holding no value of the attribute its color says; the
+ *  `--color-tcip-muted` token in index.css. */
+export const UNSET_VALUE_COLOR = "#a4a89a";
+
+/** One attribute a subject declares: its name and its values in the registry's order. */
+export interface DeclaredAttribute {
+  name: string;
+  values: string[];
+}
+
+/** The attribute an annotation of `subject` is colored and tagged by: the first one its subject
+ *  declares in `registry`, or none. */
+export function coloringAttribute(
+  registry: RegistrySubjects,
+  subject: string,
+): DeclaredAttribute | null {
+  const [first] = Object.entries(registry[subject]?.attributes ?? {});
+  return first ? { name: first[0], values: first[1].values } : null;
+}
+
+/** A value's color: the palette entry at the value's place among its attribute's `values`; a value
+ *  absent or not among them draws `UNSET_VALUE_COLOR`. */
+export function valueColor(values: readonly string[], value: string | undefined): string {
+  const at = value === undefined ? -1 : values.indexOf(value);
+  return at === -1 ? UNSET_VALUE_COLOR : SUBJECT_COLORS[at % SUBJECT_COLORS.length];
+}
+
+/** How the canvas and the agent's mirror draw one annotation: by `colorBy` "attribute", the color
+ *  of its value of its subject's coloring attribute, else `outlineColor` by its `match`; and its
+ *  label, the value it holds of that attribute, led by its subject and authorship while it is
+ *  focused. */
+export function annotationSymbol(
+  shape: Pick<CanvasAnnotation, "subject" | "attributes" | "authorship">,
+  args: {
+    match: MatchType | null;
+    registry: RegistrySubjects;
+    colorBy: ColorBy;
+    focused: boolean;
+  },
+): { color: string; label: string | null } {
+  const attribute = coloringAttribute(args.registry, shape.subject);
+  const value = attribute ? shape.attributes[attribute.name] : undefined;
+  const color =
+    args.colorBy === "attribute" && attribute
+      ? valueColor(attribute.values, value)
+      : outlineColor(shape.subject, args.match);
+  const named = args.focused ? authorshipLabel(shape.subject, shape.authorship) : null;
+  const label = [named, value].filter((part) => part).join(" ");
+  return { color, label: label || null };
+}
+
 /** The focused item's label: the subject name, with the authorship appended for a shape no person
  *  stands behind (", tool", ", unattributed") and ", accepted tool" for one a person has since
  *  accepted. */
@@ -176,22 +229,42 @@ export interface LegendRow {
   subject?: string;
 }
 
-/** The legend's rows, from the constants above: the match types while proposals are shown, else
- *  each subject in its color; then the line styles and the focus halo. */
-export function legendRows(subjects: string[], reviewing: boolean): LegendRow[] {
+/** The legend's rows, from the constants above: by `colorBy` "attribute", each value of each
+ *  subject's coloring attribute and its unset color; then the match types while proposals are
+ *  shown, else each subject colored by its own color; then the line styles and the focus halo. */
+export function legendRows(
+  registry: RegistrySubjects,
+  reviewing: boolean,
+  colorBy: ColorBy,
+): LegendRow[] {
+  const subjects = Object.keys(registry);
+  const byValue = (name: string) =>
+    colorBy === "attribute" ? coloringAttribute(registry, name) : null;
+  const values: LegendRow[] = subjects.flatMap((name) => {
+    const attribute = byValue(name);
+    if (!attribute) return [];
+    return [...attribute.values, undefined].map((value) => ({
+      color: valueColor(attribute.values, value),
+      style: "solid",
+      text: `${attribute.name}: ${value ?? "unset"}`,
+    }));
+  });
   const colors: LegendRow[] = reviewing
     ? MATCH_TYPES.map((match) => ({
         color: MATCH_COLORS[match],
         style: "solid",
         text: MATCH_WORDS[match],
       }))
-    : subjects.map((name) => ({
-        color: subjectColor(name),
-        style: "solid",
-        text: name,
-        subject: name,
-      }));
+    : subjects
+        .filter((name) => !byValue(name))
+        .map((name) => ({
+          color: subjectColor(name),
+          style: "solid",
+          text: name,
+          subject: name,
+        }));
   return [
+    ...values,
     ...colors,
     { color: "currentColor", style: "solid", text: "Solid: confirmed" },
     { color: "currentColor", style: "dotted", text: "Dotted: proposed" },

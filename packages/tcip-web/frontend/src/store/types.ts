@@ -50,6 +50,16 @@ export type PointShape = CanvasAnnotation & {
   y: number;
 };
 
+/** What an annotation's outline color says: its subject, or its value of the first attribute its
+ *  subject declares. */
+export type ColorBy = "subject" | "attribute";
+
+/** One annotation of a tool's array, by the tool's shape and its index there. */
+export interface AnnotationRef {
+  shape: Mode;
+  index: number;
+}
+
 /** Which overlays the Annotate canvas shows beside the labels: the proposals staged on the image,
  *  and the selected bucket's predictions. */
 export interface AnnotateView {

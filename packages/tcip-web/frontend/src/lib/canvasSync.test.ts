@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { subjectColor } from "@/api/subjects";
+import { SUBJECT_COLORS, subjectColor } from "@/api/subjects";
 import {
   buildAnnotateShapes,
   computeViewport,
@@ -12,7 +12,7 @@ import {
 } from "@/lib/canvasSync";
 import { draftStrokes } from "@/lib/draftStrokes";
 import { ringsBbox } from "@/lib/polygonGeometry";
-import type { ReviewItem } from "@/lib/reviewItems";
+import type { MatchTypes, ReviewItem } from "@/lib/reviewItems";
 import {
   CASING,
   DOTTED_DASH,
@@ -26,7 +26,13 @@ import { useStore } from "@/store";
 import type { Box, PointShape, Proposal } from "@/store/types";
 import { ANNOTATE_ANSWERS, loadOf } from "@/test/annotate";
 import { canvasBody } from "@/test/canvasBody";
-import { servedFlag, servedProposal } from "@/test/labels";
+import {
+  LABEL_ANSWERS,
+  SERVED_ATTRIBUTES,
+  servedFlag,
+  servedProposal,
+  storedOf,
+} from "@/test/labels";
 import { RAW_SELECTION } from "@/test/store";
 
 const RED = subjectColor("subject_a");
@@ -117,6 +123,8 @@ describe("buildAnnotateShapes", () => {
     activeSubject: "subject_a",
     visible: true,
     colorFor: subjectColor,
+    registry: {},
+    colorBy: "attribute" as const,
     pendingPrompts: NO_PROMPTS,
   };
 
@@ -566,6 +574,37 @@ describe("buildAnnotateShapes", () => {
     const plain = buildAnnotateShapes({ ...base, mode: "box", polygons: [], boxes });
     expect(plain.every((s) => s.color === RED)).toBe(true);
   });
+
+  it("mirrors a box colored and labeled by its attribute value, as the canvas draws it", () => {
+    const registry = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
+    const [subject] = Object.keys(registry);
+    const [[attribute, { values }]] = Object.entries(SERVED_ATTRIBUTES);
+    const box = (value?: string): Box => ({
+      x1: 0,
+      y1: 0,
+      x2: 5,
+      y2: 5,
+      subject,
+      attributes: value === undefined ? {} : { [attribute]: value },
+      iscrowd: false,
+    });
+    const boxes = [box(values[1]), box()];
+    const matches: MatchTypes = { boxes: ["matched", "annotation_only"], polygons: [], points: [] };
+    const shapes = buildAnnotateShapes({
+      ...base,
+      registry,
+      mode: "box",
+      activeSubject: subject,
+      polygons: [],
+      boxes,
+      matches,
+    });
+    expect(shapes.map((s) => [s.color, s.label])).toEqual([
+      [SUBJECT_COLORS[1], values[1]],
+      // The unset color, the --color-tcip-muted token of index.css.
+      ["#a4a89a", null],
+    ]);
+  });
 });
 
 describe("the shapes the server render is fed", () => {
@@ -575,6 +614,8 @@ describe("the shapes the server render is fed", () => {
     activeSubject: "subject_a",
     visible: true,
     colorFor: subjectColor,
+    registry: {},
+    colorBy: "attribute" as const,
     pendingPrompts: NO_PROMPTS,
   };
 
@@ -641,6 +682,8 @@ describe("buildAnnotateShapes proposals", () => {
     activeSubject: "subject_a",
     visible: true,
     colorFor: subjectColor,
+    registry: {},
+    colorBy: "attribute" as const,
     pendingPrompts: NO_PROMPTS,
   };
   const BUCKET = ANNOTATE_ANSWERS.buckets.review;
@@ -735,6 +778,8 @@ describe("buildAnnotateShapes held prompts", () => {
     activeSubject: "subject_a",
     visible: true,
     colorFor: subjectColor,
+    registry: {},
+    colorBy: "attribute" as const,
     pendingPrompts: NO_PROMPTS,
   };
   const pendingPrompts = {

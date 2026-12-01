@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { subjectColor } from "@/api/subjects";
+import { SUBJECT_COLORS, subjectColor } from "@/api/subjects";
 import {
+  annotationSymbol,
   authorshipLabel,
   dashAt,
   dashFor,
@@ -19,7 +20,9 @@ import {
   personBacked,
   proposalLabel,
   strokeWidths,
+  UNSET_VALUE_COLOR,
 } from "@/lib/symbology";
+import { LABEL_ANSWERS, SERVED_ATTRIBUTES, storedOf } from "@/test/labels";
 
 describe("line style says whose shape it is", () => {
   it("a shape no person stands behind is dotted; a person's, an accepted tool's and one drawn here are solid", () => {
@@ -93,9 +96,66 @@ describe("line widths scale with zoom", () => {
   });
 });
 
+/** The registry the load route served, one subject declaring one attribute, and a registry of two
+ *  subjects declaring none. */
+const SERVED = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
+const [SERVED_SUBJECT] = Object.keys(SERVED);
+const [[ATTRIBUTE, { values: VALUES }]] = Object.entries(SERVED_ATTRIBUTES);
+const PLAIN = { fruit: { description: "one fruit" }, leaf: { description: "one leaf" } };
+
+describe("an annotation colored by its attribute value", () => {
+  const shape = (attributes: Record<string, string>) => ({ subject: SERVED_SUBJECT, attributes });
+  const args = { registry: SERVED, colorBy: "attribute" as const, focused: false };
+
+  it("draws each value in the palette by its place and writes the value at it", () => {
+    VALUES.forEach((value, i) => {
+      expect(annotationSymbol(shape({ [ATTRIBUTE]: value }), { ...args, match: null })).toEqual({
+        color: SUBJECT_COLORS[i],
+        label: value,
+      });
+    });
+  });
+
+  it("draws an unset annotation in the unset color with no label until focused", () => {
+    expect(annotationSymbol(shape({}), { ...args, match: null })).toEqual({
+      color: UNSET_VALUE_COLOR,
+      label: null,
+    });
+    expect(annotationSymbol(shape({}), { ...args, match: null, focused: true }).label).toBe(
+      SERVED_SUBJECT,
+    );
+  });
+
+  it("wins over the match color, and gives way to it colored by subject", () => {
+    const held = shape({ [ATTRIBUTE]: VALUES[1] });
+    expect(annotationSymbol(held, { ...args, match: "matched" }).color).toBe(SUBJECT_COLORS[1]);
+    expect(annotationSymbol(held, { ...args, colorBy: "subject", match: "matched" })).toEqual({
+      color: MATCH_COLORS.matched,
+      label: VALUES[1],
+    });
+  });
+});
+
 describe("the legend is drawn from the constants", () => {
+  it("lists each value of the attribute colored by and its unset color, and no row for its subject", () => {
+    const rows = legendRows(SERVED, false, "attribute");
+    expect(rows.slice(0, VALUES.length + 1).map((r) => [r.text, r.color])).toEqual([
+      ...VALUES.map((value, i) => [`${ATTRIBUTE}: ${value}`, SUBJECT_COLORS[i]]),
+      [`${ATTRIBUTE}: unset`, UNSET_VALUE_COLOR],
+    ]);
+    expect(rows.some((r) => r.subject === SERVED_SUBJECT)).toBe(false);
+    expect(legendRows(SERVED, false, "subject")[0]).toMatchObject({ subject: SERVED_SUBJECT });
+  });
+
+  it("keeps the match types beside the values while reviewing, as proposals draw in them", () => {
+    const rows = legendRows(SERVED, true, "attribute");
+    expect(rows.map((r) => r.text)).toEqual(
+      expect.arrayContaining([`${ATTRIBUTE}: ${VALUES[0]}`, ...Object.values(MATCH_WORDS)]),
+    );
+  });
+
   it("lists the subjects when not reviewing, then the line styles and the halo", () => {
-    const rows = legendRows(["fruit", "leaf"], false);
+    const rows = legendRows(PLAIN, false, "attribute");
     expect(rows.slice(0, 2).map((r) => [r.text, r.color, r.subject])).toEqual([
       ["fruit", subjectColor("fruit"), "fruit"],
       ["leaf", subjectColor("leaf"), "leaf"],
@@ -108,7 +168,7 @@ describe("the legend is drawn from the constants", () => {
   });
 
   it("lists every match type in its color while reviewing, naming no subject", () => {
-    const rows = legendRows(["fruit"], true);
+    const rows = legendRows({ fruit: PLAIN.fruit }, true, "attribute");
     expect(rows.slice(0, MATCH_TYPES.length).map((r) => [r.text, r.color])).toEqual(
       MATCH_TYPES.map((m) => [MATCH_WORDS[m], MATCH_COLORS[m]]),
     );

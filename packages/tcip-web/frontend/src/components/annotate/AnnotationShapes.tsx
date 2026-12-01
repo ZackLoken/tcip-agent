@@ -1,5 +1,6 @@
 import { memo } from "react";
 
+import type { RegistrySubjects } from "@/api/types.generated";
 import { BoxOverlay } from "@/components/annotate/BoxOverlay";
 import { PointOverlay } from "@/components/annotate/PointOverlay";
 import { PolygonOverlay } from "@/components/annotate/PolygonOverlay";
@@ -7,8 +8,8 @@ import { shapeVisible } from "@/lib/canvasSync";
 import { derivedBoxFromPolygon } from "@/lib/polygonGeometry";
 import { focusesAnnotation, type MatchTypes, type ReviewItem } from "@/lib/reviewItems";
 import { useSubjectColors } from "@/lib/subjectColors";
-import { authorshipLabel, lineStyleOf, outlineColor, type strokeWidths } from "@/lib/symbology";
-import type { CanvasAnnotation, Mode, ToolContent } from "@/store/types";
+import { annotationSymbol, lineStyleOf, type MatchType, type strokeWidths } from "@/lib/symbology";
+import type { CanvasAnnotation, ColorBy, Mode, ToolContent } from "@/store/types";
 
 /**
  * The committed boxes, polygons and points (content layer). Memoized, and crucially, the mouse
@@ -28,6 +29,9 @@ interface AnnotationShapesProps extends ToolContent {
   draggingIdx: number | undefined;
   renderLabels: boolean;
   widths: ReturnType<typeof strokeWidths>;
+  /** The subject registry, whose attributes an annotation is colored and tagged by. */
+  registry: RegistrySubjects;
+  colorBy: ColorBy;
 }
 
 export const AnnotationShapes = memo(function AnnotationShapes({
@@ -42,19 +46,30 @@ export const AnnotationShapes = memo(function AnnotationShapes({
   draggingIdx,
   renderLabels,
   widths,
+  registry,
+  colorBy,
 }: AnnotationShapesProps) {
-  useSubjectColors(); // re-render on a recolor: outlineColor() below reads subjectColor fresh
+  useSubjectColors(); // re-render on a recolor: the symbols below read subjectColor fresh
   if (!renderLabels) return null;
   const isFocused = (shape: ReviewItem["shape"], i: number) => focusesAnnotation(focused, shape, i);
   const visible = (kind: "box" | "derived" | "polygon" | "point", subject: string, at: boolean) =>
     shapeVisible({ kind, mode, subject, activeSubject, focused: at });
-  // The legend carries the standing symbology; a shape is named on the canvas only while focused.
-  const named = (shape: Pick<CanvasAnnotation, "subject" | "authorship">, at: boolean) => ({
-    style: lineStyleOf(shape.authorship),
-    labelSize: widths.labelSize,
-    label: at ? authorshipLabel(shape.subject, shape.authorship) : null,
-    focused: at,
-  });
+  // The legend carries the standing symbology; a shape is named on the canvas only while focused,
+  // and carries the attribute value it holds.
+  const drawn = (
+    shape: Pick<CanvasAnnotation, "subject" | "attributes" | "authorship">,
+    match: MatchType | null,
+    at: boolean,
+  ) => {
+    const { color, label } = annotationSymbol(shape, { match, registry, colorBy, focused: at });
+    return {
+      style: lineStyleOf(shape.authorship),
+      labelSize: widths.labelSize,
+      label,
+      focused: at,
+      stroke: color,
+    };
+  };
   return (
     <>
       {boxes.map((b, i) => {
@@ -64,8 +79,7 @@ export const AnnotationShapes = memo(function AnnotationShapes({
           <BoxOverlay
             key={`box-${i}`}
             box={b}
-            {...named(b, at)}
-            stroke={outlineColor(b.subject, matches.boxes[i])}
+            {...drawn(b, matches.boxes[i], at)}
             width={widths.boxStroke}
             handleR={widths.selVertR}
           />
@@ -80,8 +94,8 @@ export const AnnotationShapes = memo(function AnnotationShapes({
           <BoxOverlay
             key={`derived-${i}`}
             box={derivedBoxFromPolygon(p)}
-            {...named(p, false)}
-            stroke={outlineColor(p.subject, matches.polygons[i])}
+            {...drawn(p, matches.polygons[i], false)}
+            label={null}
             width={widths.boxStroke}
           />
         ) : null,
@@ -94,8 +108,7 @@ export const AnnotationShapes = memo(function AnnotationShapes({
           <PolygonOverlay
             key={`poly-${i}`}
             polygon={p}
-            {...named(p, at)}
-            stroke={outlineColor(p.subject, matches.polygons[i])}
+            {...drawn(p, matches.polygons[i], at)}
             width={widths.polyStroke}
             vertexRadius={at ? widths.selVertR : widths.vertR}
             showVertices={at || hoveredIdx === i || draggingIdx === i}
@@ -110,8 +123,7 @@ export const AnnotationShapes = memo(function AnnotationShapes({
           <PointOverlay
             key={`point-${i}`}
             point={p}
-            {...named(p, at)}
-            stroke={outlineColor(p.subject, matches.points[i])}
+            {...drawn(p, matches.points[i], at)}
             coreR={at ? widths.pointSelCoreR : widths.pointCoreR}
             tickInner={widths.pointTickInner}
             tickOuter={widths.pointTickOuter}

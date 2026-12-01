@@ -45,6 +45,7 @@ import {
   computeViewport,
   createCanvasPusher,
   onCanvasStateRequest,
+  shapeVisible,
   type CanvasBodyBuilder,
 } from "@/lib/canvasSync";
 import { boxBounds, boxDraft, draftStrokes } from "@/lib/draftStrokes";
@@ -87,6 +88,7 @@ import {
 import { postHeldContributions } from "@/lib/sessionLifecycle";
 import { useSubjectColors } from "@/lib/subjectColors";
 import {
+  coloringAttribute,
   dashAt,
   DRAFT_DASH,
   draftColor,
@@ -111,6 +113,7 @@ import {
   labelsRefusal,
   loadedFor,
 } from "@/store/slices/canvas";
+import { valueTarget } from "@/store/slices/gui";
 import {
   isFinished,
   TOOL_ARRAY,
@@ -205,6 +208,8 @@ export function AnnotateTab() {
   const rollbackLast = useStore((s) => s.rollbackLast);
   const pushUndo = useStore((s) => s.pushUndo);
   const setActiveSubject = useStore((s) => s.setActiveSubject);
+  const chooseValue = useStore((s) => s.chooseValue);
+  const colorBy = useStore((s) => s.colorBy);
 
   const annotateUi = useStore((s) => s.annotateUi);
   const setHoveredPolygon = useStore((s) => s.setHoveredPolygon);
@@ -726,6 +731,8 @@ export function AnnotateTab() {
             activeSubject,
             visible: annotateUi.visible,
             colorFor: subjectColor,
+            registry,
+            colorBy,
             proposals: drawnProposals,
             pendingPrompts: annotateUi.pendingPrompts,
           })
@@ -771,6 +778,8 @@ export function AnnotateTab() {
     matches,
     canvas.flags,
     focused,
+    registry,
+    colorBy,
   ]);
   useEffect(() => {
     canvasPusherRef.current.schedule((full) => buildCanvasBodyRef.current(full), false);
@@ -1143,6 +1152,18 @@ export function AnnotateTab() {
     if (names[idx]) setActiveSubject(names[idx]);
   }
 
+  // The active subject's first attribute, whose values the digits choose; none while the subject
+  // declares no attribute, and the digits then choose a subject.
+  const valueAttribute = activeSubject ? coloringAttribute(registry, activeSubject) : null;
+
+  /** Choose the `idx`th (0-based) value of the active subject's first attribute for the focused
+   *  annotation of that subject, else as the value new boxes take. */
+  function chooseValueByIndex(idx: number) {
+    const value = valueAttribute?.values[idx];
+    if (!activeSubject || !valueAttribute || value === undefined) return;
+    chooseValue(valueTarget(focused, activeSubject), activeSubject, valueAttribute.name, value);
+  }
+
   // No subject selected → an authored shape has nowhere to attach and the backend save rejects
   // it. Refuse to start a drawing and say so, once (not per click).
   const noSubjectNoticeRef = useRef<string | null>(null);
@@ -1251,9 +1272,15 @@ export function AnnotateTab() {
       action: () => commitPolygonAndTrack(),
       when: () => mode === "polygon" && canvas.currentPolygon.length >= 3,
     },
+    ...Array.from(K.value.keys, (key, i) => ({
+      keys: key,
+      action: () => chooseValueByIndex(i),
+      when: () => valueAttribute !== null,
+    })),
     ...Array.from(K.subject.keys, (key, i) => ({
       keys: key,
       action: () => selectSubjectByIndex(i),
+      when: () => valueAttribute === null,
     })),
   ]);
 
@@ -1302,8 +1329,34 @@ export function AnnotateTab() {
   const outsideImage = (ix: number, iy: number) =>
     imgW > 0 && imgH > 0 && (ix < 0 || iy < 0 || ix > imgW || iy > imgH);
 
+  /** Focus the smallest box the canvas draws that holds (ix, iy), or clear the focus when none
+   *  does; whether one was focused. */
+  function selectBoxAt(ix: number, iy: number): boolean {
+    let hit: number | null = null;
+    let hitArea = Infinity;
+    for (const [i, b] of canvas.boxes.entries()) {
+      const drawn = shapeVisible({
+        kind: "box",
+        mode,
+        subject: b.subject,
+        activeSubject,
+        focused: i === focusedIdx,
+      });
+      const area = (b.x2 - b.x1) * (b.y2 - b.y1);
+      if (drawn && ix >= b.x1 && ix <= b.x2 && iy >= b.y1 && iy <= b.y2 && area < hitArea) {
+        hit = i;
+        hitArea = area;
+      }
+    }
+    setFocus(hit === null ? null : { kind: "box", index: hit });
+    return hit !== null;
+  }
+
   const onDown = (ix: number, iy: number, ev: Konva.KonvaEventObject<MouseEvent>) => {
     if (ev.evt.button !== 0 || stageInert()) return; // right-button drags must not fabricate boxes
+    // A press on the canvas takes keyboard focus from whatever control was clicked last, so the
+    // canvas's keys answer next.
+    canvasColumnRef.current?.focus({ preventScroll: true });
     // A fresh press starts a new gesture: clear the drag flag first. A completed vertex drag
     // fires no trailing click, so without this the stale flag would swallow the next click
     // (e.g. an outside click meant to deselect), forcing a second click.
@@ -1323,7 +1376,7 @@ export function AnnotateTab() {
       return;
     }
     if (mode === "box") {
-      // Grab a handle / body of the already-selected box to resize or move it.
+      // Grab a corner or the outline of the already-selected box to resize or move it.
       if (focusedIdx !== null && canvas.boxes[focusedIdx]) {
         const b = canvas.boxes[focusedIdx];
         const drag = hitTestEdit(
@@ -1339,21 +1392,15 @@ export function AnnotateTab() {
           return;
         }
       }
-      // Otherwise a press inside an existing (active-subject) box selects it; empty space
-      // deselects and starts a new box.
-      for (let i = canvas.boxes.length - 1; i >= 0; i--) {
-        const b = canvas.boxes[i];
-        if (b.subject === activeSubject && ix >= b.x1 && ix <= b.x2 && iy >= b.y1 && iy <= b.y2) {
-          setFocus({ kind: "box", index: i });
-          return;
-        }
+      // Any other press starts a box, inside or over another one too; the release decides
+      // whether it was a box or a click that selects (onUp).
+      if (!activeSubject) {
+        if (!selectBoxAt(ix, iy)) requireSubject("gesture");
+        return;
       }
-      setFocus(null);
-      const subject = requireSubject("gesture");
-      if (!subject) return;
       const cx = Math.max(0, Math.min(imgW || ix, ix));
       const cy = Math.max(0, Math.min(imgH || iy, iy));
-      setDrawing({ x1: cx, y1: cy, x2: cx, y2: cy, subject });
+      setDrawing({ x1: cx, y1: cy, x2: cx, y2: cy, subject: activeSubject });
       return;
     }
     // Polygon: button press starts either a vertex drag (if clicked within
@@ -1552,9 +1599,11 @@ export function AnnotateTab() {
       const cx = Math.max(0, Math.min(imgW || ix, ix));
       const cy = Math.max(0, Math.min(imgH || iy, iy));
       const [x1, y1, x2, y2] = boxBounds({ ...drawing, x2: cx, y2: cy });
-      const box = { x1, y1, x2, y2, subject: drawing.subject, attributes: {} };
-      if (belowMinSide(x1, y1, x2, y2)) {
-        refuseAct("gesture", "Box too small to keep. Drag out a bigger area.", liveImage());
+      const s = view.scale;
+      if (belowMinSide(x1, y1, x2, y2) || belowMinSide(x1 * s, y1 * s, x2 * s, y2 * s)) {
+        // Below the floor in image or screen pixels it is a click, as a hand's press drifts a
+        // pixel or two: it selects the box under it or clears the focus.
+        selectBoxAt(drawing.x1, drawing.y1);
       } else if (annotateUi.prompt) {
         // Armed, the drawn box is held as a prompt and never becomes a box of the labels.
         if (requireSubject("gesture")) {
@@ -1562,7 +1611,14 @@ export function AnnotateTab() {
           actSucceeded("gesture", liveImage());
         }
       } else {
-        counted(() => add("boxes", box));
+        // A new box takes the active values of its subject and is focused once the store took it.
+        const { activeValues } = useStore.getState();
+        const attributes = { ...activeValues[drawing.subject] };
+        const before = useStore.getState().canvas.boxes.length;
+        counted(() => add("boxes", { x1, y1, x2, y2, subject: drawing.subject, attributes }));
+        if (useStore.getState().canvas.boxes.length > before) {
+          setFocus({ kind: "box", index: before });
+        }
       }
       setDrawing(null);
     }
@@ -2002,6 +2058,8 @@ export function AnnotateTab() {
               draggingIdx={draggingIdx}
               renderLabels={renderLabels}
               widths={widths}
+              registry={registry}
+              colorBy={colorBy}
             />
             <FlagMarks places={flagMarks} size={widths.labelSize} />
           </CanvasStage>

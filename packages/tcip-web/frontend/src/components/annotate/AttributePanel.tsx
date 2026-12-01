@@ -2,20 +2,72 @@ import { useMemo, useRef, useState } from "react";
 
 import type { AttrType, AttributeDef } from "@/api/subjects";
 import { ATTR_TYPES, type RegistrySubjects } from "@/api/types.generated";
-import { AttributeEditors } from "@/components/annotate/AttributeEditors";
 import { AddValue, ValueChips } from "@/components/annotate/ValueChips";
 import { NotificationItem } from "@/components/Notifications";
 import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
-import type { ReviewItem } from "@/lib/reviewItems";
+import { valueColor } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage } from "@/store/slices/canvas";
-import { TOOL_ARRAY } from "@/store/types";
+import { withValue } from "@/store/slices/gui";
 
-/** The lower part of the subject menu: the focused shape's attributes, the active subject's
- *  declared attributes with the control that declares a new one, and the image-level ratings
- *  that ride in the label document with no shape. Absent while there is no subject, no focused
- *  shape and no rating to show. */
-export function AttributePanel({ focused }: { focused: ReviewItem | null }) {
+/** One attribute's values as a row of buttons, each in its value's color and, with `digits`, led
+ *  by the digit key that chooses it (the first nine); the `chosen` one is pressed. Each button's
+ *  accessible name begins with its visible text and names `actsOn`. */
+export function ValueButtons({
+  attribute,
+  values,
+  chosen,
+  digits,
+  actsOn,
+  onChoose,
+}: {
+  attribute: string;
+  values: string[];
+  chosen: string | undefined;
+  digits: boolean;
+  actsOn: string;
+  onChoose: (value: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={attribute}>
+      <span className="truncate text-tcip-muted" title={attribute}>
+        {attribute}
+      </span>
+      <div className="inline-flex flex-wrap gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
+        {values.map((value, i) => {
+          const text = digits && i < 9 ? `${i + 1} ${value}` : value;
+          const pressed = chosen === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={pressed}
+              aria-label={`${text}, ${actsOn}`}
+              title={pressed ? `${value}: press again to clear` : value}
+              onClick={() => onChoose(value)}
+              className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold transition-colors ${
+                pressed ? "bg-tcip-accent text-white" : "text-tcip-muted hover:text-tcip-fg"
+              }`}
+            >
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-xs border border-black/40"
+                style={{ background: valueColor(values, value) }}
+                aria-hidden
+              />
+              {digits && i < 9 && <span className="font-mono opacity-80">{i + 1}</span>}
+              {value}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** The lower part of the subject menu: the active subject's declared attributes with the control
+ *  that declares a new one, and the image-level ratings that ride in the label document with no
+ *  shape. Absent while there is no subject and no rating to show. */
+export function AttributePanel() {
   const activeSubject = useStore((s) => s.gui.active_subject);
   const registry = useStore((s) => s.registry.subjects);
   const boxes = useStore((s) => canvasOnPage(s).boxes);
@@ -27,32 +79,6 @@ export function AttributePanel({ focused }: { focused: ReviewItem | null }) {
   const remove = useStore((s) => s.remove);
   const datasetRoot = useStore((s) => s.gui.dataset?.dataset_root);
   const panelRef = useRef<HTMLDivElement>(null);
-
-  // The focused annotation's own shape; a focused proposal has no attributes to set.
-  const focusedShape =
-    focused?.kind === "annotation"
-      ? { boxes, polygons, points }[TOOL_ARRAY[focused.shape]][focused.ref]
-      : undefined;
-  const selected =
-    focused?.kind === "annotation" && focusedShape
-      ? { kind: focused.shape, idx: focused.ref, shape: focusedShape }
-      : null;
-
-  const withAttr = (attrs: Record<string, string>, attr: string, value: string) => {
-    const next = { ...attrs };
-    if (value) next[attr] = value;
-    else delete next[attr];
-    return next;
-  };
-
-  const setInstanceAttr = (attr: string, value: string) => {
-    if (!selected) return;
-    const { shape } = selected;
-    update(TOOL_ARRAY[selected.kind], selected.idx, {
-      ...shape,
-      attributes: withAttr(shape.attributes, attr, value),
-    });
-  };
 
   const refusedKey = refusedRegistryKey("attributes", datasetRoot ?? "");
   function saveGrownRegistry(next: RegistrySubjects) {
@@ -138,7 +164,7 @@ export function AttributePanel({ focused }: { focused: ReviewItem | null }) {
   }, [activeSubject, boxes, polygons, points]);
   const activeAttributes = activeSubject ? (registry[activeSubject]?.attributes ?? {}) : {};
 
-  if (!activeSubject && !selected && imageAnnotations.length === 0) return null;
+  if (!activeSubject && imageAnnotations.length === 0) return null;
 
   return (
     <div
@@ -154,19 +180,6 @@ export function AttributePanel({ focused }: { focused: ReviewItem | null }) {
           afterDismiss={() => panelRef.current?.focus()}
         />
       </div>
-      {selected && (
-        <div className="mb-5">
-          <div className="mb-2 font-semibold">{selected.shape.subject}</div>
-          <AttributeEditors
-            subject={selected.shape.subject}
-            attributes={selected.shape.attributes}
-            registry={registry}
-            onChange={setInstanceAttr}
-            onAddValue={(attr, value) => addValue(selected.shape.subject, attr, value)}
-          />
-        </div>
-      )}
-
       {activeSubject && (
         <div className="mb-5">
           <div className="mb-2 flex items-center justify-between">
@@ -273,18 +286,27 @@ export function AttributePanel({ focused }: { focused: ReviewItem | null }) {
                 ✕
               </button>
             </div>
-            <AttributeEditors
-              subject={a.subject}
-              attributes={a.attributes}
-              registry={registry}
-              onChange={(attr, value) =>
-                update("imageAnnotations", i, {
-                  ...a,
-                  attributes: withAttr(a.attributes, attr, value),
-                })
-              }
-              onAddValue={(attr, value) => addValue(a.subject, attr, value)}
-            />
+            {Object.entries(registry[a.subject]?.attributes ?? {}).map(([name, def]) => (
+              <div key={name} className="mb-1">
+                <ValueButtons
+                  attribute={name}
+                  values={def.values}
+                  chosen={a.attributes[name]}
+                  digits={false}
+                  actsOn={`${name} of the ${a.subject} rating`}
+                  onChoose={(value) =>
+                    update("imageAnnotations", i, {
+                      ...a,
+                      attributes: withValue(
+                        a.attributes,
+                        name,
+                        a.attributes[name] === value ? null : value,
+                      ),
+                    })
+                  }
+                />
+              </div>
+            ))}
           </div>
         ))}
         <button

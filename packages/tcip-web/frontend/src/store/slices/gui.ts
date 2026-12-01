@@ -14,8 +14,41 @@ import {
   recordLastTab,
   saveDatasetUi,
 } from "@/lib/datasetUiState";
+import type { ReviewItem } from "@/lib/reviewItems";
 import type { AppState } from "@/store/appState";
-import type { DatasetSelection, GuiState, Mode, TabName, ViewState } from "@/store/types";
+import {
+  type AnnotationRef,
+  type ColorBy,
+  type DatasetSelection,
+  type GuiState,
+  type Mode,
+  type TabName,
+  TOOL_ARRAY,
+  type ViewState,
+} from "@/store/types";
+
+/** Each subject's active value of each attribute it declares, by subject then attribute. */
+export type ActiveValues = Record<string, Record<string, string>>;
+
+/** The annotation a value chosen for `subject` lands on: the focused item when it is an
+ *  annotation of `subject`, else none. */
+export function valueTarget(focused: ReviewItem | null, subject: string): AnnotationRef | null {
+  return focused?.kind === "annotation" && focused.annotation.subject === subject
+    ? { shape: focused.shape, index: focused.ref }
+    : null;
+}
+
+/** `values` with `attribute` set to `value`, or without it when `value` is null. */
+export function withValue(
+  values: Record<string, string>,
+  attribute: string,
+  value: string | null,
+): Record<string, string> {
+  const next = { ...values };
+  if (value === null) delete next[attribute];
+  else next[attribute] = value;
+  return next;
+}
 
 /** True when two selections name a different (dataset_root, date, subject): a different dataset
  *  whose own position the browser adopts. */
@@ -62,6 +95,12 @@ export interface GuiSlice {
   wsEpoch: string | null;
   /** The image the Annotate canvas last showed, kept past the tab's unmount. */
   canvasShownImage: CaptureImage | null;
+  /** The attribute values a newly drawn box of each subject takes; kept in this browser alone. */
+  activeValues: ActiveValues;
+  /** What the canvas's outline colors say. */
+  colorBy: ColorBy;
+  /** Whether the help overlay is open. */
+  helpOpen: boolean;
 
   patchGui: (partial: Partial<GuiState>) => void;
   /** Clear the dataset selection, returning the GUI to the project front door. */
@@ -87,6 +126,18 @@ export interface GuiSlice {
   setMode: (mode: Mode) => void;
   setActiveSubject: (subject: string | null) => void;
   setCanvasShownImage: (image: CaptureImage | null) => void;
+  /** Choose `value` of `subject`'s `attribute`. With `target`, an annotation of `subject`, it
+   *  takes the value, or loses it when it already holds it, as one undoable edit; the active
+   *  value then follows what the annotation holds. Without one, the active value is set, or
+   *  cleared when it already is `value`. */
+  chooseValue: (
+    target: AnnotationRef | null,
+    subject: string,
+    attribute: string,
+    value: string,
+  ) => void;
+  setColorBy: (colorBy: ColorBy) => void;
+  setHelpOpen: (open: boolean) => void;
 }
 
 export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, get) => ({
@@ -95,6 +146,9 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   wsVersion: 0,
   wsEpoch: null,
   canvasShownImage: null,
+  activeValues: {},
+  colorBy: "attribute",
+  helpOpen: false,
 
   patchGui: (partial) => set((s) => ({ gui: { ...s.gui, ...partial } })),
   clearDataset: () => set((s) => ({ gui: holding(s.gui, null, null) })),
@@ -214,4 +268,25 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
     ),
   setActiveSubject: (active_subject) => set((s) => ({ gui: { ...s.gui, active_subject } })),
   setCanvasShownImage: (canvasShownImage) => set({ canvasShownImage }),
+  chooseValue: (target, subject, attribute, value) => {
+    const { canvas, activeValues, update } = get();
+    const array = target && TOOL_ARRAY[target.shape];
+    const shape = array && target ? canvas[array][target.index] : undefined;
+    const held = shape?.subject === subject ? shape.attributes : activeValues[subject];
+    const next = held?.[attribute] === value ? null : value;
+    if (array && target && shape?.subject === subject) {
+      update(array, target.index, {
+        ...shape,
+        attributes: withValue(shape.attributes, attribute, next),
+      });
+    }
+    set((s) => ({
+      activeValues: {
+        ...s.activeValues,
+        [subject]: withValue(s.activeValues[subject] ?? {}, attribute, next),
+      },
+    }));
+  },
+  setColorBy: (colorBy) => set({ colorBy }),
+  setHelpOpen: (helpOpen) => set({ helpOpen }),
 });
