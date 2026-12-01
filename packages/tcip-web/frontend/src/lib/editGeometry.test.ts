@@ -13,12 +13,18 @@ describe("hitTestEdit", () => {
     expect(drag).toEqual({ mode: "corner", ax: 0, ay: 12 });
   });
 
-  it("falls back to move inside the box and null outside", () => {
-    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 50, 5)).toEqual({
+  it("moves a box by its outline, and grabs nothing inside it or outside", () => {
+    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 3, 5)).toEqual({
       mode: "move",
       lastX: 50,
+      lastY: 3,
+    });
+    expect(hitTestEdit(box([0, 0, 100, 100]), 104, 50, 5)).toEqual({
+      mode: "move",
+      lastX: 104,
       lastY: 50,
     });
+    expect(hitTestEdit(box([0, 0, 100, 100]), 50, 50, 5)).toBeNull();
     expect(hitTestEdit(box([0, 0, 100, 100]), 200, 200, 5)).toBeNull();
   });
 

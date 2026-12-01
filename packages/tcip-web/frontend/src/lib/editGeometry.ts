@@ -16,9 +16,10 @@ export type EditDrag =
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** What a mouse-down at (x, y) grabs: the nearest handle within `tol`, else the shape
- *  body (move), else nothing. Nearest, not first within tolerance, so small boxes and
- *  dense polygons hand you the corner you aimed at. */
+/** What a mouse-down at (x, y) grabs: the nearest handle within `tol`, else a box's outline
+ *  within `tol` or a polygon's body (move), else nothing; a box's inside grabs nothing, so a
+ *  new box can start there. Nearest, not first within tolerance, so small boxes and dense
+ *  polygons hand you the corner you aimed at. */
 export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number): EditDrag | null {
   if (shape.kind === "box") {
     const [x1, y1, x2, y2] = shape.box;
@@ -41,8 +42,12 @@ export function hitTestEdit(shape: EditShape, x: number, y: number, tol: number)
       const [ax, ay] = corners[(best + 2) % 4]; // the opposite corner stays anchored
       return { mode: "corner", ax, ay };
     }
-    if (x >= x1 && x <= x2 && y >= y1 && y <= y2) return { mode: "move", lastX: x, lastY: y };
-    return null;
+    const nearX = x >= x1 - tol && x <= x2 + tol;
+    const nearY = y >= y1 - tol && y <= y2 + tol;
+    const onOutline =
+      (nearY && (Math.abs(x - x1) <= tol || Math.abs(x - x2) <= tol)) ||
+      (nearX && (Math.abs(y - y1) <= tol || Math.abs(y - y2) <= tol));
+    return onOutline ? { mode: "move", lastX: x, lastY: y } : null;
   }
   let best = -1;
   let bestDist = tol;
