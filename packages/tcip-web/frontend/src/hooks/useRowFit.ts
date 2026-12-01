@@ -1,7 +1,8 @@
 /**
  * Keeps a row of controls on one line: as the row narrows it takes steps in a fixed order, each
  * shrinking one control to its compact form or folding one into the row's overflow menu, until
- * what is left fits; as it widens it takes them back. Each control is a direct child of the row
+ * what is left fits; as it widens it takes them back. When what is left after every step is still
+ * wider than the row, the row wraps onto further lines, so every control stays reachable. Each control is a direct child of the row
  * carrying its key in `data-fit`, the overflow menu's button under `FIT_MORE`. Widths are measured
  * once rendered, in each form a control has been seen in, and again whenever the row or a control
  * resizes or a step's form changes.
@@ -25,7 +26,7 @@ export const FIT_MORE = "more";
 /** The fewest of `steps`, taken in order, after which the controls `keys` names fit in
  *  `available` pixels with `gap` between each two, the overflow menu's button among them once a
  *  step folds; a form whose `width` is not yet known answers that level, so it is rendered and
- *  measured. Answers every step when none fits. */
+ *  measured. When none fits it answers every step, and `wraps` true. */
 export function fitLevel({
   available,
   gap,
@@ -38,7 +39,7 @@ export function fitLevel({
   steps: readonly FitStep[];
   keys: ReadonlySet<string>;
   width: (key: string, shrunk: boolean) => number | undefined;
-}): number {
+}): { level: number; wraps: boolean } {
   for (let level = 0; level <= steps.length; level++) {
     const applied = steps.slice(0, level);
     const folded = new Set(applied.filter((s) => s.fold).map((s) => s.key));
@@ -48,28 +49,32 @@ export function fitLevel({
     let total = gap * (shown.length - 1);
     for (const key of shown) {
       const w = width(key, shrunk.has(key));
-      if (w === undefined) return level;
+      if (w === undefined) return { level, wraps: false };
       total += w;
     }
-    if (total <= available) return level;
+    if (total <= available) return { level, wraps: false };
   }
-  return steps.length;
+  return { level: steps.length, wraps: true };
 }
 
-/** The row's fit: the ref its element takes, and whether the control `key` names is shrunk or
- *  folded at the level that fits. `steps` lists only the controls the row holds now. */
+/** The row's fit: the ref its element takes, whether the control `key` names is shrunk or
+ *  folded at the level that fits, and whether the row wraps because even every step leaves it too
+ *  narrow. `steps` lists only the controls the row holds now. */
 export function useRowFit(steps: readonly FitStep[]): {
   rowRef: RefObject<HTMLDivElement>;
   shrunk: (key: string) => boolean;
   folded: (key: string) => boolean;
+  wraps: boolean;
 } {
   const rowRef = useRef<HTMLDivElement>(null);
-  const [level, setLevel] = useState(0);
+  const [{ level, wraps }, setFit] = useState({ level: 0, wraps: false });
   const widths = useRef(new Map<string, number>());
   const stepsRef = useRef(steps);
   stepsRef.current = steps;
   const levelRef = useRef(level);
   levelRef.current = level;
+  const wrapsRef = useRef(wraps);
+  wrapsRef.current = wraps;
   const signature = steps.map((s) => `${s.key}:${s.form ?? ""}`).join(" ");
 
   useLayoutEffect(() => {
@@ -101,7 +106,7 @@ export function useRowFit(steps: readonly FitStep[]): {
         keys,
         width: (key, shrunk) => widths.current.get(formOf(key, shrunk)),
       });
-      if (next !== levelRef.current) setLevel(next);
+      if (next.level !== levelRef.current || next.wraps !== wrapsRef.current) setFit(next);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -115,5 +120,6 @@ export function useRowFit(steps: readonly FitStep[]): {
     rowRef,
     shrunk: (key) => applied.some((s) => s.key === key && !s.fold),
     folded: (key) => applied.some((s) => s.key === key && s.fold),
+    wraps,
   };
 }

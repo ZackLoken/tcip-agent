@@ -839,6 +839,27 @@ describe("AnnotateToolbar on one line", () => {
     expect(taken()).toEqual(["bands"]);
   });
 
+  it("wraps onto further lines, every never-folded control and More inside it, only while they are wider than the row after every step", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(NO_BAND_CHOICE);
+    const row = screen.getByRole("group", { name: "Tool" }).parentElement!;
+    const kept =
+      COMPACT.tools + 1 + FULL.save + 1 + COMPACT.name + FULL.complete + COMPACT.help + FULL.more;
+    expect(row).not.toHaveClass("flex-wrap");
+
+    narrowTo(kept - 1);
+    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+    expect(row).toHaveClass("flex-wrap");
+    for (const key of ["tools", "save", "name", "complete", "help", "more"]) {
+      expect(row.querySelector(`:scope > [data-fit="${key}"]`)).toBeVisible();
+    }
+
+    narrowTo(kept);
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+  });
+
   it("folds the band picker after Prompt and before the images filter", () => {
     openTestProject(selected({ count: 1 }));
     rowWidth = 3000;

@@ -294,7 +294,10 @@ export function AnnotateToolbar({
 
   return (
     <div className="shrink-0 border-b border-tcip-border bg-tcip-panel">
-      <div ref={fit.rowRef} className="min-h-topbar flex items-center gap-3 px-3 py-1">
+      <div
+        ref={fit.rowRef}
+        className={`min-h-topbar flex items-center gap-x-3 px-3 py-1 ${fit.wraps ? "flex-wrap gap-y-1.5" : ""}`}
+      >
         <div
           data-fit="tools"
           className="inline-flex shrink-0 gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5"
