@@ -221,6 +221,9 @@ export function AnnotateTab() {
   useEffect(() => postHeldContributions(), [heldContributions, openProjectId]);
 
   const [drawing, setDrawing] = useState<DrawingBox | null>(null);
+  // The pointer's last image position. Only the polygon draft and the snap ring read it, so it
+  // renders as state in polygon mode alone and every other mode's moves leave the tab as it is.
+  const cursorRef = useRef<[number, number] | null>(null);
   const [cursor, setCursor] = useState<[number, number] | null>(null);
   // The cut tool's pending first click: never canvas.currentPolygon, which undo, the mirror and
   // the stream/vertex-placement branches all read as an open polygon in progress.
@@ -683,6 +686,10 @@ export function AnnotateTab() {
   useEffect(() => {
     if (!annotateUi.cut) setCutStart(null);
   }, [annotateUi.cut]);
+
+  useEffect(() => {
+    if (mode === "polygon") setCursor(cursorRef.current);
+  }, [mode]);
 
   // ── Live canvas push (agent visibility: capture_live_canvas) ──────────────
   // The ref always holds the freshest closure so the debounced pusher never reads stale state.
@@ -1466,7 +1473,8 @@ export function AnnotateTab() {
   const moveRafRef = useRef<number | null>(null);
   const processMoveRef = useRef<(ix: number, iy: number) => void>(() => {});
   processMoveRef.current = (ix: number, iy: number) => {
-    setCursor([ix, iy]);
+    cursorRef.current = [ix, iy];
+    if (mode === "polygon") setCursor(cursorRef.current);
 
     // Point drag (repositioning a placed point)
     const pDrag = pointDragRef.current;
@@ -1906,6 +1914,9 @@ export function AnnotateTab() {
   const hoveredIdx = annotateUi.hoveredPolygonIdx;
   const draggingIdx = annotateUi.draggingVertex?.[0];
   const boxDraftScene = drawing ? boxDraft(drawing, subjectColor) : null;
+  // Only a focused proposal changes how a proposal draws, so a drag of an annotation, whose item
+  // is new every frame, leaves the proposals' props, and so their nodes, untouched.
+  const proposalFocus = focused?.kind === "proposal" ? focused : null;
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -2039,7 +2050,7 @@ export function AnnotateTab() {
               </>
             }
           >
-            <ProposalShapes proposals={drawnProposals} focused={focused} widths={widths} />
+            <ProposalShapes proposals={drawnProposals} focused={proposalFocus} widths={widths} />
             {/* Committed shapes: memoized, cursor-independent (see AnnotationShapes) */}
             <AnnotationShapes
               boxes={onPage.boxes}
