@@ -106,9 +106,10 @@ def test_the_console_tools_that_read_or_render_leave_no_line(
 ) -> None:
     """Every console tool but the shapefile conversion answers and leaves the log as it was.
 
-    A census, an identity check, a scoring, an annotation read, the renders (each written under
-    the project's ``.tcip/artifacts/viz/``), a headroom report, the sweep vocabularies, a run
-    comparison, a preflight, a triage and a plant-grouped draw stated without an output, each run
+    A census, an identity check, a label summary, a scoring, an annotation read, the renders
+    (each written under the project's ``.tcip/artifacts/viz/``), a headroom report, the sweep
+    vocabularies, a run comparison, a preflight, a triage and a plant-grouped draw stated without
+    an output, each run
     as its command, print an answer that is no refusal and add no line.
     """
     from tcip_mcp.cli import hyphenated
@@ -125,6 +126,66 @@ def test_the_console_tools_that_read_or_render_leave_no_line(
         _answered([hyphenated(case.tool.__name__), *case.command], capsys)
 
     assert len(audit_rows(project)) == before
+
+
+def _held(project: Path) -> dict[tuple, tuple[str, str]]:
+    """Return every record and log the databases at or under ``project`` hold, at its version.
+
+    Each is keyed by root, store and parts, its value the record's version and the log's cursor.
+    """
+    import tcip_store as ts
+    from tcip_store.file_backend import database_roots
+
+    return {
+        (str(base), store, key.parts): (
+            ts.read_versioned(key, default=None).version.token,
+            ts.read_log(key).cursor,
+        )
+        for base in database_roots(project)
+        for store in ts.stores(str(base))
+        for key in ts.keys(store, str(base))
+    }
+
+
+def test_a_label_summary_leaves_no_line_and_no_record_changed(
+    project: Path,
+    bound: BoundProject,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A label summary, through the server and as its command, writes nothing anywhere.
+
+    The dataset is ``tests.test_label_summary``'s, under its own root inside the project: the
+    project's log and the dataset's are as they were, and so is every record and log of every
+    database under the project, each at its version.
+    """
+    from tests._server_calls import results_through_handshake
+    from tests.test_console_tools_through_the_server import BY
+    from tests.test_label_summary import labeled_dataset
+
+    dataset = labeled_dataset(project, bound)
+    project_lines, dataset_lines = audit_rows(project), audit_rows(dataset)
+    assert dataset_lines, "the dataset keeps a log of its own"
+    held = _held(project)
+
+    (result,) = results_through_handshake(
+        [("summarize_labels", {"dataset_root": "ds"})], bound=bound
+    )
+    assert not result.is_error, result
+    _answered(
+        [
+            "summarize-labels",
+            "--dataset-root",
+            "ds",
+            "--project",
+            str(project),
+            *BY,
+        ],
+        capsys,
+    )
+
+    assert audit_rows(project) == project_lines
+    assert audit_rows(dataset) == dataset_lines
+    assert _held(project) == held
 
 
 def test_the_shapefile_conversion_and_a_written_plant_draw_each_leave_one_line(

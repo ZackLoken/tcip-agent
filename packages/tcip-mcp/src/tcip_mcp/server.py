@@ -95,6 +95,7 @@ import tcip_mcp.tools.gui_tools  # noqa: F401, E402
 import tcip_mcp.tools.inference_tools  # noqa: F401, E402
 import tcip_mcp.tools.ingest_tools  # noqa: F401, E402
 import tcip_mcp.tools.knowledge_tools  # noqa: F401, E402
+import tcip_mcp.tools.label_summary_tools  # noqa: F401, E402
 import tcip_mcp.tools.meta_tools  # noqa: F401, E402
 import tcip_mcp.tools.model_tools  # noqa: F401, E402
 import tcip_mcp.tools.orthomosaic_tools  # noqa: F401, E402

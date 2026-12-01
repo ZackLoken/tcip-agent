@@ -78,9 +78,10 @@ def console_cases(
 ) -> list[Case]:
     """Return one case per console tool, its inputs written into ``project`` by their producers.
 
-    The dataset under ``ds`` holds one labeled image, the bucket ``baseline`` published over it
-    and the dataset registered; a registered checkpoint triages through a stubbed predictor; four
-    georeferenced plants and a point shapefile sit at the project's root.
+    The dataset under ``ds`` holds one labeled image and its subject registry, the bucket
+    ``baseline`` published over it and the dataset registered; a registered checkpoint triages
+    through a stubbed predictor; four georeferenced plants and a point shapefile sit at the
+    project's root.
     """
     pytest.importorskip("torch")
     import tcip_mcp.pipelines.inference.generic_predictor as predmod
@@ -92,12 +93,14 @@ def console_cases(
     from tcip_mcp.tools.annotation_tools import (
         read_annotations,
         score_predictions,
+        write_subject_registry,
     )
     from tcip_mcp.tools.data_tools import (
         plant_aware_group_splits,
         scan_dataset,
     )
     from tcip_mcp.tools.feedback_tools import triage_predictions
+    from tcip_mcp.tools.label_summary_tools import summarize_labels
     from tcip_mcp.tools.phenology_tools import shp_to_plant_csv
     from tcip_mcp.tools.project_tools import check_dataset_identity
     from tcip_mcp.tools.training_tools import (
@@ -130,6 +133,10 @@ def console_cases(
         100,
         80,
     )
+    registry = write_subject_registry(
+        project, "ds", subjects={"bud": {"description": "one bud"}}, actor=None
+    )
+    assert "error" not in registry, registry
     published(
         project,
         "baseline",
@@ -188,6 +195,11 @@ def console_cases(
         ),
         Case(
             check_dataset_identity,
+            {"dataset_root": "ds"},
+            ["--dataset-root", "ds", *named],
+        ),
+        Case(
+            summarize_labels,
             {"dataset_root": "ds"},
             ["--dataset-root", "ds", *named],
         ),

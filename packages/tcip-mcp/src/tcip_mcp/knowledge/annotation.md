@@ -90,6 +90,17 @@ images by capture and file name through `import_labels(container, dataset_root)`
 stored and refuses the whole import, naming each fault, over an image the capture lacks, a frame
 that differs, a subject its registry declares otherwise or not at all, or a label already present.
 
+What a dataset's labels hold is read, with nothing exported or written, through
+`summarize_labels(dataset_root)`. For each capture holding label documents it answers the
+documents read and the stems of those that would not read. For each subject there (every one the
+registry declares, and any other an annotation carries or a live completion mark names) it answers
+the images holding an annotation of it and its annotation records, image-level labels and crowd
+regions included. Those records are counted per value of each attribute the registry declares
+(`null` for unset), per `json_io.authorship_of` category, per `created_by` and per UTC month of
+`created_at`; a stamp that states no zone or is no instant is counted apart, in no month. It also
+answers the images whose live marks finish the subject over the whole image, and how many of
+those hold none of it.
+
 ## Coordinate frame: the reading and its count, a photograph's EXIF applied once
 
 An image's frame depends on how it is read and at what band count: `SourceHeader`
@@ -122,6 +133,7 @@ bearing (denormalizing, cropping, drawing); read the frame and the pixels throug
 | `import_coco` | Convert an external dataset-level COCO into per-image label documents |
 | `export_labels` | Write a dataset's label documents and flags, as stored, into a new labels zip |
 | `import_labels` | Write a labels zip `export_labels` wrote into a dataset holding the same images |
+| `summarize_labels` | Count a dataset's label documents and annotation records per capture and subject, by attribute value, authorship, producer and month, beside the images finished for each subject; writes nothing |
 | `propose_annotations` | Run a named proposal engine over an image, whole-frame or over named grid cells |
 | `push_panel_event` | Push one of the four panel events (`banner`, a note a GUI page open at the push lists in its notifications until a person dismisses it there, and a page opened later lists only while the backend still holds it, at the latest until the open project changes or the backend restarts; `labels_written`; `annotate_focus`; `canvas_state_request`) to a GUI panel over the tcip-web backend for this server's project; delivered only while the GUI has that project open |
 | `prioritize_review_queue` | Rank images by an active-learning scorer `scorer_catalog` lists for the next review batch, skipping those marked finished for a subject |
