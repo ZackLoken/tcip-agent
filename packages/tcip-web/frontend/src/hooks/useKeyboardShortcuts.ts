@@ -10,14 +10,15 @@ export interface Shortcut {
 
 const FOCUSABLE_ROLES = new Set(["tab", "checkbox", "switch", "menuitem"]);
 
-/** The keys a plain button acts on itself. */
-const BUTTON_KEYS = new Set(["Enter", " "]);
+/** The keys a plain button acts on itself, or that the panel holding it does (Escape closes it). */
+const BUTTON_KEYS = new Set(["Enter", " ", "Escape"]);
 
 /** Whether a keydown of `key` is aimed at a widget that owns it (a native form control, a
- *  contenteditable, anything carrying an interactive ARIA role, or a button, which owns Enter and
- *  Space alone): the app's shortcuts never intercept such a keydown, so Enter/Space still activate
- *  a focused button and arrow keys still move within a focused tab list or checkbox group, while
- *  a shortcut still answers after a click leaves a button holding focus. */
+ *  contenteditable, anything carrying an interactive ARIA role, or a button, which owns Enter,
+ *  Space and Escape alone): the app's shortcuts never intercept such a keydown, so Enter/Space
+ *  still activate a focused button, Escape still closes the panel around it, and arrow keys still
+ *  move within a focused tab list or checkbox group, while any other shortcut still answers after
+ *  a click leaves a button holding focus. */
 function ownsKey(tgt: EventTarget | null, key: string): boolean {
   if (!tgt || !(tgt instanceof Element)) return false;
   if (
