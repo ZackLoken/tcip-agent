@@ -42,7 +42,8 @@ def test_the_delivery_kappa_equals_the_evaluate_kappa_for_a_head_emitting_fracti
     The head emits each rank a fixed fraction below its count, so truncating it and rounding it
     to the nearest rank give different ranks; the test also holds that the truncated ranks would
     have scored a different kappa, so a delivery that truncated would be told apart. The same
-    checkpoint's published passes carry each rank's marginal probability, and triage's review
+    checkpoint's passes, published as head documents (``encode_head_output``), carry each rank's
+    marginal probability, and triage's review
     queue is the frames whose confidence the passes carry falls in its band, none unscoreable: a
     band from zero up to the middle frame's confidence, so it holds some frames and not all.
     """
@@ -61,6 +62,7 @@ def test_the_delivery_kappa_equals_the_evaluate_kappa_for_a_head_emitting_fracti
         prediction,
     )
     from tcip_mcp.pipelines.execution import Stated, prepare
+    from tcip_mcp.pipelines.postprocessing.export import encode_head_output
     from tcip_mcp.pipelines.training.collation import task_collate
     from tcip_mcp.pipelines.training.eval_runners import run_test_evaluation
     from tcip_mcp.pipelines.training.evaluation import (
@@ -187,8 +189,9 @@ def test_the_delivery_kappa_equals_the_evaluate_kappa_for_a_head_emitting_fracti
 
     frames = sorted(p for p in frames_dir.iterdir() if p.suffix)
     passes = pass_.predict(frames)
-    for published in passes:
-        (marginals,) = head_values(published.outputs, PROBABILITIES)
+    for result in passes:
+        published, _dropped = encode_head_output(result, task="ordinal")
+        (marginals,) = head_values(published["outputs"], PROBABILITIES)
         assert sum(marginals[0]) == pytest.approx(1.0, abs=1e-6)
         assert len(marginals[0]) == pass_.predictor.dims["num_ranks"]
     least = {

@@ -306,10 +306,10 @@ def test_a_regression_model_is_refused_by_the_scorer_naming_the_key(
         (BESPOKE_SEMANTIC_SEG, "semantic_seg"),
     ],
 )
-def test_a_trained_shipped_head_scores_within_its_class_count(
+def test_a_built_shipped_head_scores_within_its_class_count(
     tmp_path: Path, builder: str, task: str
 ) -> None:
-    """A shipped head's own probabilities score between 0 and the log of its class count."""
+    """A shipped head's own probabilities, at its built weights, score between 0 and ln C."""
     from tests._verified_checkpoint_fixtures import bespoke_source
     from tests.scorer_models import predictor_over
 

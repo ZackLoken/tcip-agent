@@ -22,7 +22,7 @@ pytest.importorskip("PIL")
 import torch  # noqa: E402
 
 from tcip_mcp.pipelines.components.heads import OrdinalHead  # noqa: E402
-from tcip_mcp.pipelines.eval_output import compose  # noqa: E402
+from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose  # noqa: E402
 from tcip_mcp.pipelines.model_contract import (
     check_model_contract,
     overfit_check,
@@ -242,7 +242,7 @@ class _BatchRecorder(torch.nn.Module):
     """A model recording the images and targets of each training forward.
 
     In training with targets given it appends ``(images, targets)`` to ``seen`` and answers
-    ``{"loss": self.scale * 1.0}``; otherwise it answers ``{"values": torch.zeros(1)}``.
+    ``{"loss": self.scale * 1.0}``; otherwise it answers rank 0 for one image, composed.
     """
 
     def __init__(self) -> None:
@@ -256,7 +256,9 @@ class _BatchRecorder(torch.nn.Module):
         if self.training and targets is not None:
             self.seen.append((images, targets))
             return {"loss": self.scale * 1.0}
-        return {"values": torch.zeros(1)}
+        return compose(
+            [{PREDICTION_KEY["ordinal"]: torch.zeros(1, dtype=torch.int64)}]
+        )
 
 
 def test_synthetic_detection_batch_is_assembled_by_the_loader_collate(
