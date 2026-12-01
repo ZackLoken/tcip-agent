@@ -106,15 +106,15 @@ class SubjectLabelCounts(BaseModel):
 class CaptureLabelCounts(BaseModel):
     """One capture's label documents: how many read, the stems of those that did not, by subject.
 
-    ``label_documents`` plus the length of ``unreadable`` is the number of label documents the
-    capture holds.
+    ``documents_read`` plus the length of ``documents_unreadable`` is the number of label
+    documents the capture holds.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     capture: str
-    label_documents: int
-    unreadable: list[str]
+    documents_read: int
+    documents_unreadable: list[str]
     subjects: list[SubjectLabelCounts]
 
 
@@ -142,6 +142,16 @@ def _utc_month(stamp: object) -> str | None:
     except (ValueError, OverflowError):
         return None
     return f"{utc.year:04d}-{utc.month:02d}"
+
+
+def _is_frame(width: object, height: object) -> bool:
+    """Return whether ``width`` and ``height`` are each a number, not a bool, or both ``None``."""
+    if width is None and height is None:
+        return True
+    return all(
+        isinstance(v, int | float) and not isinstance(v, bool)
+        for v in (width, height)
+    )
 
 
 def _identity(value: object) -> str | None:
@@ -227,9 +237,10 @@ def _capture_counts(
 ) -> CaptureLabelCounts:
     """Return what the label documents of ``stems`` in ``capture`` under ``root`` hold.
 
-    Each document is read once; one that will not read is named under ``unreadable``. The
-    subjects are those ``registry`` declares, in declared order, then any other an annotation
-    carries or a live completion mark names, sorted.
+    Each document is read once; one the reader refuses, or whose ``width`` and ``height`` are
+    neither each a number nor both absent (:func:`_is_frame`), is named under
+    ``documents_unreadable``. The subjects are those ``registry`` declares, in declared order,
+    then any other an annotation carries or a live completion mark names, sorted.
     """
     from tcip_annotation.json_io import (
         UnreadableLabelDocumentError,
@@ -241,10 +252,13 @@ def _capture_counts(
     unreadable: list[str] = []
     for stem in stems:
         try:
-            documents.append(
-                read_label_document(label_key(root, capture, stem))
-            )
+            document = read_label_document(label_key(root, capture, stem))
         except UnreadableLabelDocumentError:
+            unreadable.append(stem)
+            continue
+        if _is_frame(document.width, document.height):
+            documents.append(document)
+        else:
             unreadable.append(stem)
     declared = [s.name for s in registry.subjects]
     found = {a.subject for d in documents for a in d.annotations} | {
@@ -252,8 +266,8 @@ def _capture_counts(
     }
     return CaptureLabelCounts(
         capture=capture,
-        label_documents=len(documents),
-        unreadable=unreadable,
+        documents_read=len(documents),
+        documents_unreadable=unreadable,
         subjects=[
             _subject_counts(s, registry.subject(s), documents)
             for s in [*declared, *sorted(found - set(declared))]
@@ -266,9 +280,10 @@ def summarize_labels(project: Path, dataset_root: str) -> LabelSummary:
     """Summarize what a dataset's label documents hold, per capture and subject; writes nothing.
 
     Every label document the dataset's store holds is read once, grouped by its capture; a
-    capture holding no label document is not listed. A document that will not read is named by
-    its stem under its capture's ``unreadable`` and counted in nothing else, so a capture's
-    ``label_documents`` plus its unreadable ones is every label document it holds. Each capture
+    capture holding no label document is not listed. A document that will not read, or whose
+    frame is not two numbers nor absent whole, is named by its stem under its capture's
+    ``documents_unreadable`` and counted in nothing else, so a capture's ``documents_read`` plus
+    its unreadable ones is every label document it holds. Each capture
     lists every subject the dataset's registry declares, with zeros where it holds none, and
     every other subject an annotation carries or a live completion mark names, as
     :class:`SubjectLabelCounts` counts them: annotation records, by attribute value, by

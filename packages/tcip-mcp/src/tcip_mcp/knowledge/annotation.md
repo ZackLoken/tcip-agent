@@ -91,15 +91,15 @@ stored and refuses the whole import, naming each fault, over an image the captur
 that differs, a subject its registry declares otherwise or not at all, or a label already present.
 
 What a dataset's labels hold is read, with nothing exported or written, through
-`summarize_labels(dataset_root)`. For each capture holding label documents it answers the
-documents read and the stems of those that would not read. For each subject there (every one the
-registry declares, and any other an annotation carries or a live completion mark names) it answers
-the images holding an annotation of it and its annotation records, image-level labels and crowd
-regions included. Those records are counted per value of each attribute the registry declares
-(`null` for unset), per `json_io.authorship_of` category, per `created_by` and per UTC month of
-`created_at`; a stamp that states no zone or is no instant is counted apart, in no month, and a
-`created_by` or `accepted_by` that is no string is counted apart and read as no one for the
-authorship. It also
+`summarize_labels(dataset_root)`. For each capture holding label documents it answers
+`documents_read` and, in `documents_unreadable`, the stems of those that would not read or whose
+frame is not two numbers. For each subject there (every one the registry declares, and any other
+an annotation carries or a live completion mark names) it answers the images holding an
+annotation of it and its annotation records, image-level labels and crowd regions included. Those
+records are counted per value of each attribute the registry declares (`null` for unset), per
+`json_io.authorship_of` category, per `created_by` and per UTC month of `created_at`; a stamp
+that states no zone or is no instant is counted apart, in no month, and a `created_by` or
+`accepted_by` that is no string is counted apart and read as no one for the authorship. It also
 answers the images whose live marks finish the subject over the whole image, and how many of
 those hold none of it.
 

@@ -23,6 +23,7 @@ from tests._producer_fixtures import (
     staged_box,
     write_image,
 )
+from tests._record_damage_fixtures import UNDECODABLE, damage_record
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -361,8 +362,8 @@ def expected(dataset: Path) -> dict:
         "captures": [
             {
                 "capture": FIRST,
-                "label_documents": 5,
-                "unreadable": [],
+                "documents_read": 5,
+                "documents_unreadable": [],
                 "subjects": [
                     _subject(
                         "bud",
@@ -402,8 +403,8 @@ def expected(dataset: Path) -> dict:
             },
             {
                 "capture": SECOND,
-                "label_documents": 1,
-                "unreadable": [],
+                "documents_read": 1,
+                "documents_unreadable": [],
                 "subjects": [
                     _subject(
                         "bud",
@@ -489,19 +490,54 @@ def test_every_count_is_the_one_worked_from_the_producers_calls(
     _sums_hold(answer)
 
 
+def _frame(**frame: object) -> bytes:
+    """Return the stored bytes of a document holding no annotation, at ``frame``."""
+    return json.dumps({"annotations": [], **frame}).encode()
+
+
+UNFRAMED = {
+    "width_text": _frame(width="x", height=SIZE),
+    "width_list": _frame(width=[1], height=SIZE),
+    "width_true": _frame(width=True, height=SIZE),
+    "width_alone": _frame(width=SIZE),
+}
+"""Documents the reader returns whose frame is no pair of numbers and not absent whole."""
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [UNDECODABLE, *UNFRAMED.values()],
+    ids=["undecodable", *UNFRAMED],
+)
 def test_a_document_that_will_not_read_is_named_and_the_rest_are_counted(
-    project: Path, bound: BoundProject
+    project: Path, bound: BoundProject, damage: bytes
 ) -> None:
     """A damaged document is named under its capture and counted in nothing else; no raise.
 
-    The damage is put behind ``blank``'s key, which held nothing, so every other count stands.
+    The damage is put behind ``blank``'s key, which held nothing, so every other count stands:
+    bytes that do not decode, and documents that decode with a frame that is not two numbers.
     """
-    from tests._record_damage_fixtures import UNDECODABLE, damage_record
-
     dataset = labeled_dataset(project, bound)
     answer = expected(dataset)
-    answer["captures"][0] |= {"label_documents": 4, "unreadable": ["blank"]}
-    damage_record(label_key(dataset, FIRST, "blank"), UNDECODABLE)
+    answer["captures"][0] |= {
+        "documents_read": 4,
+        "documents_unreadable": ["blank"],
+    }
+    damage_record(label_key(dataset, FIRST, "blank"), damage)
+
+    assert _summary(bound, "ds") == answer
+
+
+def test_a_document_stating_no_frame_at_all_is_counted(
+    project: Path, bound: BoundProject
+) -> None:
+    """A document holding no ``width`` and no ``height`` reads, and is counted like any other.
+
+    It is put behind ``blank``'s key, which held nothing, so the answer is the whole dataset's.
+    """
+    dataset = labeled_dataset(project, bound)
+    answer = expected(dataset)
+    damage_record(label_key(dataset, FIRST, "blank"), _frame())
 
     assert _summary(bound, "ds") == answer
 
@@ -509,11 +545,13 @@ def test_a_document_that_will_not_read_is_named_and_the_rest_are_counted(
 def test_its_documents_are_the_ones_the_census_counts(
     project: Path, bound: BoundProject
 ) -> None:
-    """The documents read and named sum to ``scan_dataset``'s ``labels_count``.
+    """Each capture's documents read and named are its label keys, and sum to the census's.
 
-    The dataset includes a capture whose image folder was removed after it was labeled: seven
-    documents, five in the first capture, one in the second and one in the third.
+    The dataset includes a capture whose image folder was removed after it was labeled, and one
+    document whose frame is text: seven documents, five in the first capture (one of them named),
+    one in the second and one in the third, which ``scan_dataset`` counts as ``labels_count``.
     """
+    from tcip_mcp.dataset_layout import capture_label_keys
     from tcip_mcp.tools.data_tools import scan_dataset
 
     dataset = labeled_dataset(project, bound)
@@ -524,15 +562,22 @@ def test_its_documents_are_the_ones_the_census_counts(
         author=BREEDER,
     )
     shutil.rmtree(image_dir(dataset, THIRD))
+    damage_record(label_key(dataset, FIRST, "blank"), UNFRAMED["width_text"])
 
     answer = _summary(bound, "ds")
     census = scan_dataset(project, "ds")
 
-    assert [c["capture"] for c in answer["captures"]] == [FIRST, SECOND, THIRD]
-    documents = sum(
-        c["label_documents"] + len(c["unreadable"]) for c in answer["captures"]
-    )
-    assert documents == census["labels_count"] == 7
+    held = {
+        c["capture"]: c["documents_read"] + len(c["documents_unreadable"])
+        for c in answer["captures"]
+    }
+    assert held == {
+        capture: len(capture_label_keys(dataset, capture))
+        for capture in (FIRST, SECOND, THIRD)
+    }
+    assert held == {FIRST: 5, SECOND: 1, THIRD: 1}
+    assert answer["captures"][0]["documents_unreadable"] == ["blank"]
+    assert sum(held.values()) == census["labels_count"] == 7
 
 
 def test_a_dataset_with_no_registry_is_refused_by_the_registry_reader(
