@@ -88,13 +88,28 @@ IMPORTED_RECORDS = [
         "created_by": MODEL,
         "created_at": "yesterday",
     },
+    {
+        "category_id": 1,
+        "bbox": [40, 1, 8, 8],
+        "created_by": 5,
+        "created_at": "2025-09-15T00:00:00+00:00",
+    },
+    {
+        "category_id": 1,
+        "bbox": [50, 1, 8, 8],
+        "created_by": MODEL,
+        "created_at": "2025-10-05T00:00:00+00:00",
+        "accepted_by": 7,
+        "accepted_at": "2025-10-06T00:00:00+00:00",
+    },
 ]
 """The one imported image's records, each stating its own provenance or none.
 
 In order: a bud with none; a bud a model made at 23:30 on 30 September five hours west of UTC,
 which is October in UTC; a bud a person made in September, its attribute open; a bud a model made
 in October that a person accepted; a leaf whose stamp states no zone; a leaf whose stamp is no
-instant.
+instant; a bud made in September whose maker is a number; a bud a model made in October whose
+acceptor is a number.
 """
 
 
@@ -261,6 +276,8 @@ def _subject(
     created_by: list | None = None,
     months: list | None = None,
     unreadable_stamps: int = 0,
+    unreadable_makers: int = 0,
+    unreadable_acceptors: int = 0,
     done: int = 0,
     done_empty: int = 0,
 ) -> dict:
@@ -276,11 +293,35 @@ def _subject(
         "by_created_by": [
             {"created_by": c, "annotations": n} for c, n in created_by or []
         ],
+        "created_by_unreadable": unreadable_makers,
+        "accepted_by_unreadable": unreadable_acceptors,
         "by_month": [{"month": m, "annotations": n} for m, n in months or []],
         "created_at_unreadable": unreadable_stamps,
         "images_marked_done": done,
         "images_marked_done_empty": done_empty,
     }
+
+
+def _stamped_months(dataset: Path, subject: str) -> list[tuple[str, int]]:
+    """Return the months the first capture's ``subject`` records were stamped in, with counts.
+
+    Every record there was stamped by the platform's own save or staging, in UTC; each stamp is
+    read back through the label document reader and its month is its first seven characters.
+    The months are in order.
+    """
+    from collections import Counter
+
+    from tcip_annotation.json_io import read_label_document
+
+    months: Counter[str] = Counter()
+    for stem in CAPTURES[FIRST]:
+        document = read_label_document(label_key(dataset, FIRST, stem))
+        for a in document.annotations:
+            if a.subject == subject:
+                assert a.created_at is not None, a
+                assert a.created_at.endswith("+00:00"), a.created_at
+                months[a.created_at[:7]] += 1
+    return sorted(months.items())
 
 
 def _values(*counts: tuple[str | None, int]) -> list[dict]:
@@ -293,22 +334,27 @@ def _values(*counts: tuple[str | None, int]) -> list[dict]:
     ]
 
 
-def expected(dataset: Path, month: str) -> dict:
-    """Return the answer :func:`labeled_dataset`'s calls work out to, ``month`` the saves' month.
+def expected(dataset: Path) -> dict:
+    """Return the answer :func:`labeled_dataset`'s calls work out to.
 
-    First capture, five documents. ``bud``: three on ``drawn``, one on ``tooled``, one on
-    ``accepted``, so five records on three images; by value open 1, closed 1, the undeclared ajar
-    1 and unset 2 (``drawn``'s third and the accepted one, whose attributes the accept leaves
-    unassessed); three by the person, one by the tool that saved, one by the staging model and
-    accepted by the person; done on ``drawn`` and ``negative``, the second holding none. ``leaf``:
-    one record on ``drawn``, its mark covering half the image, so not done. ``fruit`` is named by
-    ``negative``'s mark alone, done and empty; ``stem`` is ``tooled``'s image-level label. Both
-    are undeclared, listed after the declared subjects, sorted.
+    First capture, five documents, each record stamped by the platform at the time it was made,
+    so its months are the ones its stored stamps state (:func:`_stamped_months`). ``bud``: three
+    on ``drawn``, one on ``tooled``, one on ``accepted``, so five records on three images; by
+    value open 1, closed 1, the undeclared ajar 1 and unset 2 (``drawn``'s third and the accepted
+    one, whose attributes the accept leaves unassessed); three by the person, one by the tool that
+    saved, one by the staging model and accepted by the person; done on ``drawn`` and
+    ``negative``, the second holding none. ``leaf``: one record on ``drawn``, its mark covering
+    half the image, so not done. ``fruit`` is named by ``negative``'s mark alone, done and empty;
+    ``stem`` is ``tooled``'s image-level label. Both are undeclared, listed after the declared
+    subjects, sorted.
 
-    Second capture, one document. ``bud``: four records, unset 3 and open 1; one by each
-    authorship; ``model:abc`` made two, the importer one, no one the other; September in UTC one,
-    October two (the one stamped five hours west of UTC included), one stating no time. ``leaf``:
-    two records by the model, each stamp unreadable, so in no month.
+    Second capture, one document, its stamps stated by :data:`IMPORTED_RECORDS`. ``bud``: six
+    records, unset 5 and open 1. By authorship: the person 1; accepted by a person 1; the model
+    2, the second its record whose acceptor is a number, read as no one; no one 2, the second
+    the record whose maker is a number, read as no one. By maker: ``model:abc`` 3, the importer
+    1, none stated 1, and the number counted apart, 1. By UTC month: September 2 (the importer's
+    and the number's), October 3 (the one stamped five hours west of UTC included), none stated
+    1. ``leaf``: two records by the model, each stamp unreadable, so in no month.
     """
     return {
         "dataset_root": str(dataset),
@@ -332,7 +378,7 @@ def expected(dataset: Path, month: str) -> dict:
                             ("save_annotations", 1),
                             (BREEDER, 3),
                         ],
-                        months=[(month, 5)],
+                        months=_stamped_months(dataset, "bud"),
                         done=2,
                         done_empty=1,
                     ),
@@ -341,7 +387,7 @@ def expected(dataset: Path, month: str) -> dict:
                         images=1,
                         authorship=_authorship(person=1),
                         created_by=[(BREEDER, 1)],
-                        months=[(month, 1)],
+                        months=_stamped_months(dataset, "leaf"),
                     ),
                     _subject("fruit", declared=False, done=1, done_empty=1),
                     _subject(
@@ -350,7 +396,7 @@ def expected(dataset: Path, month: str) -> dict:
                         images=1,
                         authorship=_authorship(tool=1),
                         created_by=[("save_annotations", 1)],
-                        months=[(month, 1)],
+                        months=_stamped_months(dataset, "stem"),
                     ),
                 ],
             },
@@ -363,13 +409,15 @@ def expected(dataset: Path, month: str) -> dict:
                         "bud",
                         images=1,
                         attributes=_values(
-                            ("closed", 0), ("open", 1), (None, 3)
+                            ("closed", 0), ("open", 1), (None, 5)
                         ),
                         authorship=_authorship(
-                            person=1, tool_accepted=1, tool=1, unattributed=1
+                            person=1, tool_accepted=1, tool=2, unattributed=2
                         ),
-                        created_by=[(MODEL, 2), (IMPORTER, 1), (None, 1)],
-                        months=[("2025-09", 1), ("2025-10", 2), (None, 1)],
+                        created_by=[(MODEL, 3), (IMPORTER, 1), (None, 1)],
+                        unreadable_makers=1,
+                        unreadable_acceptors=1,
+                        months=[("2025-09", 2), ("2025-10", 3), (None, 1)],
                     ),
                     _subject(
                         "leaf",
@@ -408,28 +456,37 @@ def _summary(bound: BoundProject, dataset_root: str) -> dict:
     return body_of(result)
 
 
-def _month_of_saves(project: Path, bound: BoundProject) -> tuple[Path, str]:
-    """Build :func:`labeled_dataset`; return its root and the UTC month its saves were stamped in.
+def _sums_hold(answer: dict) -> None:
+    """Assert each subject's annotation count is the sum of each of its three breakdowns.
 
-    The month is read from the platform's clock before and after the build, which agree.
+    The breakdowns are its authorship counts; its producer rows with the records whose producer
+    is no string; and its month rows with the records whose stamp is no instant stating its zone.
     """
-    from tcip_mcp.audit import now
-
-    before = now()
-    dataset = labeled_dataset(project, bound)
-    after = now()
-    assert (before.year, before.month) == (after.year, after.month), (
-        "the build straddled a UTC month boundary; run again"
-    )
-    return dataset, f"{before.year:04d}-{before.month:02d}"
+    for capture in answer["captures"]:
+        for subject in capture["subjects"]:
+            total = subject["annotations"]
+            assert sum(subject["by_authorship"].values()) == total, subject
+            assert (
+                sum(row["annotations"] for row in subject["by_created_by"])
+                + subject["created_by_unreadable"]
+                == total
+            ), subject
+            assert (
+                sum(row["annotations"] for row in subject["by_month"])
+                + subject["created_at_unreadable"]
+                == total
+            ), subject
 
 
 def test_every_count_is_the_one_worked_from_the_producers_calls(
     project: Path, bound: BoundProject
 ) -> None:
-    dataset, month = _month_of_saves(project, bound)
+    dataset = labeled_dataset(project, bound)
 
-    assert _summary(bound, "ds") == expected(dataset, month)
+    answer = _summary(bound, "ds")
+
+    assert answer == expected(dataset)
+    _sums_hold(answer)
 
 
 def test_a_document_that_will_not_read_is_named_and_the_rest_are_counted(
@@ -441,10 +498,10 @@ def test_a_document_that_will_not_read_is_named_and_the_rest_are_counted(
     """
     from tests._record_damage_fixtures import UNDECODABLE, damage_record
 
-    dataset, month = _month_of_saves(project, bound)
-    damage_record(label_key(dataset, FIRST, "blank"), UNDECODABLE)
-    answer = expected(dataset, month)
+    dataset = labeled_dataset(project, bound)
+    answer = expected(dataset)
     answer["captures"][0] |= {"label_documents": 4, "unreadable": ["blank"]}
+    damage_record(label_key(dataset, FIRST, "blank"), UNDECODABLE)
 
     assert _summary(bound, "ds") == answer
 

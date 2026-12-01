@@ -97,7 +97,9 @@ registry declares, and any other an annotation carries or a live completion mark
 the images holding an annotation of it and its annotation records, image-level labels and crowd
 regions included. Those records are counted per value of each attribute the registry declares
 (`null` for unset), per `json_io.authorship_of` category, per `created_by` and per UTC month of
-`created_at`; a stamp that states no zone or is no instant is counted apart, in no month. It also
+`created_at`; a stamp that states no zone or is no instant is counted apart, in no month, and a
+`created_by` or `accepted_by` that is no string is counted apart and read as no one for the
+authorship. It also
 answers the images whose live marks finish the subject over the whole image, and how many of
 those hold none of it.
 

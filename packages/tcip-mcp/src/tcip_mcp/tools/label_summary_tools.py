@@ -73,9 +73,14 @@ class SubjectLabelCounts(BaseModel):
     annotation records, image-level labels and crowd regions included, and
     ``images_with_annotations`` the documents holding at least one. ``by_authorship`` counts the
     records under each :func:`~tcip_annotation.json_io.authorship_of` category, ``by_created_by``
-    under each producer, and ``by_month`` under the UTC month of ``created_at``; a
-    ``created_at`` that is no ISO 8601 instant stating its zone is counted in
-    ``created_at_unreadable`` and in no month. ``images_marked_done`` counts the documents whose
+    under each producer, and ``by_month`` under the UTC month of ``created_at``. A
+    ``created_by`` that is present and no string is counted in ``created_by_unreadable`` and in
+    no producer row, and an ``accepted_by`` that is present and no string in
+    ``accepted_by_unreadable``; either is read as no one for the authorship. A ``created_at``
+    that is no ISO 8601 instant stating its zone is counted in ``created_at_unreadable`` and in
+    no month. So the authorship counts, the producer rows with ``created_by_unreadable``, and the
+    month rows with ``created_at_unreadable`` each sum to ``annotations``.
+    ``images_marked_done`` counts the documents whose
     live completion marks finish the subject over the whole image
     (``LabelDocument.state(subject)`` complete or negative), ``images_marked_done_empty`` those of
     them holding no annotation of it (negative).
@@ -90,6 +95,8 @@ class SubjectLabelCounts(BaseModel):
     attributes: list[AttributeCounts]
     by_authorship: dict[Authorship, int]
     by_created_by: list[CreatorCount]
+    created_by_unreadable: int
+    accepted_by_unreadable: int
     by_month: list[MonthCount]
     created_at_unreadable: int
     images_marked_done: int
@@ -137,6 +144,11 @@ def _utc_month(stamp: object) -> str | None:
     return f"{utc.year:04d}-{utc.month:02d}"
 
 
+def _identity(value: object) -> str | None:
+    """Return the identity a provenance field states: ``value`` if a string, else ``None``."""
+    return value if isinstance(value, str) else None
+
+
 def _subject_counts(
     subject: str, declared: Subject | None, documents: list[LabelDocument]
 ) -> SubjectLabelCounts:
@@ -153,10 +165,21 @@ def _subject_counts(
             unreadable_stamps += 1
         else:
             months[month] += 1
-    authorship = Counter(
-        authorship_of(a.created_by, a.accepted_by) for a in held
-    )
-    creators = Counter(a.created_by for a in held)
+    authorship: Counter[Authorship] = Counter()
+    creators: Counter[str | None] = Counter()
+    unreadable_creators = unreadable_acceptors = 0
+    for a in held:
+        created_by, accepted_by = (
+            _identity(a.created_by),
+            _identity(a.accepted_by),
+        )
+        authorship[authorship_of(created_by, accepted_by)] += 1
+        if a.created_by is not None and created_by is None:
+            unreadable_creators += 1
+        else:
+            creators[created_by] += 1
+        if a.accepted_by is not None and accepted_by is None:
+            unreadable_acceptors += 1
     attributes = []
     for attribute in declared.attributes if declared is not None else ():
         counts = Counter(a.attributes.get(attribute.name) for a in held)
@@ -187,6 +210,8 @@ def _subject_counts(
             CreatorCount(created_by=c, annotations=creators[c])
             for c in sorted(creators, key=lambda c: (c is None, c or ""))
         ],
+        created_by_unreadable=unreadable_creators,
+        accepted_by_unreadable=unreadable_acceptors,
         by_month=[
             MonthCount(month=m, annotations=months[m])
             for m in sorted(months, key=lambda m: (m is None, m or ""))
