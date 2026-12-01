@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useState } from "react";
 
 import type { AttrType, AttributeDef } from "@/api/subjects";
 import { ATTR_TYPES, type RegistrySubjects } from "@/api/types.generated";
@@ -67,69 +67,73 @@ export function ValueButtons({
   );
 }
 
-/** The lower part of the subject menu: the active subject's declared attributes with the control
- *  that declares a new one, and the image-level ratings that ride in the label document with no
- *  shape. Absent while there is no subject and no rating to show. */
-export function AttributePanel() {
-  const activeSubject = useStore((s) => s.gui.active_subject);
-  const registry = useStore((s) => s.registry.subjects);
-  const boxes = useStore((s) => canvasOnPage(s).boxes);
-  const polygons = useStore((s) => canvasOnPage(s).polygons);
-  const points = useStore((s) => canvasOnPage(s).points);
-  const imageAnnotations = useStore((s) => canvasOnPage(s).imageAnnotations);
-  const add = useStore((s) => s.add);
-  const update = useStore((s) => s.update);
-  const remove = useStore((s) => s.remove);
+/** The key a refused attribute or value save over the open dataset's registry stands on. */
+function useRefusedAttributesKey(): string {
   const datasetRoot = useStore((s) => s.gui.dataset?.dataset_root);
-  const panelRef = useRef<HTMLDivElement>(null);
+  return refusedRegistryKey("attributes", datasetRoot ?? "");
+}
 
-  const refusedKey = refusedRegistryKey("attributes", datasetRoot ?? "");
-  function saveGrownRegistry(next: RegistrySubjects) {
-    void saveRegistry(next, "Could not update the attributes", refusedKey);
-  }
+/** Save `next` as the open dataset's registry, a refusal standing on `refusedKey`. */
+function saveGrownRegistry(next: RegistrySubjects, refusedKey: string) {
+  void saveRegistry(next, "Could not update the attributes", refusedKey);
+}
 
-  function addAttribute(subject: string, name: string, type: AttrType, values: string[]) {
+/** A refused attribute or value save over the open dataset's registry, shown in place until the
+ *  next such save lands; `afterDismiss` runs once the person dismisses it. */
+export function AttributesRefusal({ afterDismiss }: { afterDismiss: () => void }) {
+  const refusedKey = useRefusedAttributesKey();
+  return (
+    <div className="mb-1.5 empty:hidden">
+      <NotificationItem placement="in place" entryKey={refusedKey} afterDismiss={afterDismiss} />
+    </div>
+  );
+}
+
+/** The `+ value` command of `subject`'s declared `attribute`: each value entered is declared as a
+ *  further value, saved as the open dataset's registry; one it already declares changes nothing. */
+export function AddAttributeValue({ subject, attribute }: { subject: string; attribute: string }) {
+  const registry = useStore((s) => s.registry.subjects);
+  const refusedKey = useRefusedAttributesKey();
+  function add(value: string) {
     const current = registry[subject];
-    if (!current) return;
-    const attrDef: AttributeDef = { type, values };
-    const next: RegistrySubjects = {
-      ...registry,
-      [subject]: { ...current, attributes: { ...(current.attributes ?? {}), [name]: attrDef } },
-    };
-    void saveGrownRegistry(next);
-  }
-
-  function addValue(subject: string, attrName: string, value: string) {
-    const current = registry[subject];
-    const def = current?.attributes?.[attrName];
+    const def = current?.attributes?.[attribute];
     if (!def || def.values.includes(value)) return;
-    const next: RegistrySubjects = {
-      ...registry,
-      [subject]: {
-        ...current,
-        attributes: {
-          ...current.attributes,
-          [attrName]: { ...def, values: [...def.values, value] },
+    saveGrownRegistry(
+      {
+        ...registry,
+        [subject]: {
+          ...current,
+          attributes: {
+            ...current.attributes,
+            [attribute]: { ...def, values: [...def.values, value] },
+          },
         },
       },
-    };
-    void saveGrownRegistry(next);
+      refusedKey,
+    );
   }
+  return <AddValue attr={attribute} onAdd={add} />;
+}
 
-  const [addingAttribute, setAddingAttribute] = useState(false);
+/** The "Add attribute" command of `subject`: a draft of the attribute's name, its kind and its
+ *  values, each value entered by Enter and the one still in the box included, declared on Add. A
+ *  name the subject already declares is refused in place and nothing is saved. */
+export function AddAttribute({ subject }: { subject: string }) {
+  const registry = useStore((s) => s.registry.subjects);
+  const refusedKey = useRefusedAttributesKey();
+  const [adding, setAdding] = useState(false);
   const [attrName, setAttrName] = useState("");
   const [attrType, setAttrType] = useState<AttrType>(ATTR_TYPES[0]);
   const [attrValues, setAttrValues] = useState<string[]>([]);
   const [valueDraft, setValueDraft] = useState("");
   const [attrNameError, setAttrNameError] = useState<string | null>(null);
-  // The values the draft declares: the entered ones, then the one still in the box.
   const draftValues = [
     ...attrValues,
     ...(valueDraft.trim() && !attrValues.includes(valueDraft.trim()) ? [valueDraft.trim()] : []),
   ];
 
-  function resetAttrDraft() {
-    setAddingAttribute(false);
+  function reset() {
+    setAdding(false);
     setAttrName("");
     setAttrType(ATTR_TYPES[0]);
     setAttrValues([]);
@@ -137,186 +141,154 @@ export function AttributePanel() {
     setAttrNameError(null);
   }
 
-  function enterDraftValue() {
-    setAttrValues(draftValues);
-    setValueDraft("");
-  }
-
-  function submitAttrDraft() {
-    if (!activeSubject) return;
+  function submit() {
+    const current = registry[subject];
     const name = attrName.trim();
-    const values = draftValues;
-    if (!name || values.length === 0) return;
-    if (activeAttributes[name]) {
+    if (!current || !name || draftValues.length === 0) return;
+    if (current.attributes?.[name]) {
       setAttrNameError(`${name} is already declared.`);
       return;
     }
-    addAttribute(activeSubject, name, attrType, values);
-    resetAttrDraft();
+    const attrDef: AttributeDef = { type: attrType, values: draftValues };
+    saveGrownRegistry(
+      {
+        ...registry,
+        [subject]: { ...current, attributes: { ...(current.attributes ?? {}), [name]: attrDef } },
+      },
+      refusedKey,
+    );
+    reset();
   }
 
-  // The training loader excludes an image over an instance with no value for a declared
-  // attribute; this reads the same gap over the loaded shapes, one line per declared attribute.
-  const activeSubjectShapes = useMemo(() => {
-    if (!activeSubject) return [];
-    return [
-      ...boxes.filter((b) => b.subject === activeSubject),
-      ...polygons.filter((p) => p.subject === activeSubject),
-      ...points.filter((p) => p.subject === activeSubject),
-    ];
-  }, [activeSubject, boxes, polygons, points]);
-  const activeAttributes = activeSubject ? (registry[activeSubject]?.attributes ?? {}) : {};
-
-  if (!activeSubject && imageAnnotations.length === 0) return null;
-
+  if (!(subject in registry)) return null;
   return (
-    <div
-      ref={panelRef}
-      tabIndex={-1}
-      className="mt-1 border-t border-tcip-border px-2 pt-3 pb-1 text-[13px] outline-none"
-      data-testid="subject-attributes"
-    >
-      <div className="mb-3 empty:hidden">
-        <NotificationItem
-          placement="in place"
-          entryKey={refusedKey}
-          afterDismiss={() => panelRef.current?.focus()}
-        />
-      </div>
-      {activeSubject && (
-        <div className="mb-5">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="tcip-label">{`${activeSubject} attributes`}</span>
-            {activeSubject in registry && (
-              <button
-                type="button"
-                className="text-tcip-accent hover:underline"
-                onClick={() => setAddingAttribute((o) => !o)}
-              >
-                Add attribute
-              </button>
-            )}
-          </div>
-          {Object.entries(activeAttributes).map(([name, def]) => {
-            const unassessed = activeSubjectShapes.filter((s) => !s.attributes[name]).length;
-            return (
-              <div key={name} className="mb-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="w-20 shrink-0 truncate" title={name}>
-                    {name}
-                  </span>
-                  <ValueChips values={def.values} />
-                  <AddValue attr={name} onAdd={(value) => addValue(activeSubject, name, value)} />
-                </div>
-                <p className="text-tcip-muted">
-                  {`${name}: ${unassessed} of ${activeSubjectShapes.length} ${activeSubject} shapes unset`}
-                </p>
-              </div>
-            );
-          })}
-          {addingAttribute && (
-            <div className="mt-2 space-y-2">
-              <input
-                className="tcip-input w-full"
-                placeholder="Attribute"
-                aria-label="attribute name"
-                value={attrName}
-                onChange={(e) => {
-                  setAttrName(e.target.value);
-                  setAttrNameError(null);
-                }}
-              />
-              {attrNameError && <p className="tcip-problem">{attrNameError}</p>}
-              <select
-                className="tcip-select w-full"
-                aria-label="attribute type"
-                value={attrType}
-                onChange={(e) => setAttrType(e.target.value as AttrType)}
-              >
-                {ATTR_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              {attrValues.length > 0 && (
-                <ValueChips
-                  values={attrValues}
-                  onRemove={(v) => setAttrValues(attrValues.filter((w) => w !== v))}
-                />
-              )}
-              <input
-                className="tcip-input w-full"
-                placeholder={attrType === "ordinal" ? "Value, lowest first" : "Value"}
-                aria-label="attribute value"
-                value={valueDraft}
-                onChange={(e) => setValueDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") enterDraftValue();
-                }}
-              />
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="tcip-btn-primary flex-1"
-                  disabled={!attrName.trim() || draftValues.length === 0}
-                  onClick={submitAttrDraft}
-                >
-                  Add
-                </button>
-                <button type="button" className="tcip-btn flex-1" onClick={resetAttrDraft}>
-                  Cancel
-                </button>
-              </div>
-            </div>
+    <div>
+      <button
+        type="button"
+        aria-expanded={adding}
+        className="text-tcip-accent hover:underline"
+        onClick={() => (adding ? reset() : setAdding(true))}
+      >
+        Add attribute
+      </button>
+      {adding && (
+        <div className="mt-2 space-y-2">
+          <input
+            className="tcip-input w-full"
+            placeholder="Attribute"
+            aria-label="attribute name"
+            value={attrName}
+            onChange={(e) => {
+              setAttrName(e.target.value);
+              setAttrNameError(null);
+            }}
+          />
+          {attrNameError && <p className="tcip-problem">{attrNameError}</p>}
+          <select
+            className="tcip-select w-full"
+            aria-label="attribute type"
+            value={attrType}
+            onChange={(e) => setAttrType(e.target.value as AttrType)}
+          >
+            {ATTR_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          {attrValues.length > 0 && (
+            <ValueChips
+              values={attrValues}
+              onRemove={(v) => setAttrValues(attrValues.filter((w) => w !== v))}
+            />
           )}
+          <input
+            className="tcip-input w-full"
+            placeholder={attrType === "ordinal" ? "Value, lowest first" : "Value"}
+            aria-label="attribute value"
+            value={valueDraft}
+            onChange={(e) => setValueDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                setAttrValues(draftValues);
+                setValueDraft("");
+              }
+            }}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="tcip-btn-primary flex-1"
+              disabled={!attrName.trim() || draftValues.length === 0}
+              onClick={submit}
+            >
+              Add
+            </button>
+            <button type="button" className="tcip-btn flex-1" onClick={reset}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
+    </div>
+  );
+}
 
-      <div>
-        <div className="mb-2 tcip-label">Image ratings</div>
-        {imageAnnotations.map((a, i) => (
-          <div key={i} className="mb-2 rounded border border-tcip-border p-2">
-            <div className="mb-1 flex items-center gap-1">
-              <span className="font-semibold">{a.subject}</span>
-              <button
-                type="button"
-                className="ml-auto text-tcip-muted hover:text-tcip-fg"
-                title="Remove this rating"
-                aria-label="Remove this rating"
-                onClick={() => remove("imageAnnotations", i)}
-              >
-                ✕
-              </button>
-            </div>
-            {Object.entries(registry[a.subject]?.attributes ?? {}).map(([name, def]) => (
-              <div key={name} className="mb-1">
-                <ValueButtons
-                  attribute={name}
-                  values={def.values}
-                  chosen={a.attributes[name]}
-                  digits={false}
-                  actsOn={`${name} of the ${a.subject} rating`}
-                  onChoose={(value) => {
-                    const attributes = valueChosen(a.attributes, name, value);
-                    if (attributes) update("imageAnnotations", i, { ...a, attributes });
-                  }}
-                />
-              </div>
-            ))}
+/** The image-level ratings that ride in the label document with no shape, each with its
+ *  subject's attribute values and a remove control, and the command adding one of the active
+ *  subject, disabled while none is active. */
+export function ImageRatings() {
+  const activeSubject = useStore((s) => s.gui.active_subject);
+  const registry = useStore((s) => s.registry.subjects);
+  const imageAnnotations = useStore((s) => canvasOnPage(s).imageAnnotations);
+  const add = useStore((s) => s.add);
+  const update = useStore((s) => s.update);
+  const remove = useStore((s) => s.remove);
+  return (
+    <div>
+      <div className="mb-2 tcip-label">Image ratings</div>
+      {imageAnnotations.map((a, i) => (
+        <div key={i} className="mb-2 rounded border border-tcip-border p-2">
+          <div className="mb-1 flex items-center gap-1">
+            <span className="font-semibold">{a.subject}</span>
+            <button
+              type="button"
+              className="ml-auto text-tcip-muted hover:text-tcip-fg"
+              title="Remove this rating"
+              aria-label="Remove this rating"
+              onClick={() => remove("imageAnnotations", i)}
+            >
+              ✕
+            </button>
           </div>
-        ))}
-        <button
-          type="button"
-          className="tcip-btn w-full"
-          disabled={!activeSubject}
-          onClick={() =>
-            activeSubject && add("imageAnnotations", { subject: activeSubject, attributes: {} })
-          }
-        >
-          Add rating
-        </button>
-      </div>
+          {Object.entries(registry[a.subject]?.attributes ?? {}).map(([name, def]) => (
+            <div key={name} className="mb-1">
+              <ValueButtons
+                attribute={name}
+                values={def.values}
+                chosen={a.attributes[name]}
+                digits={false}
+                actsOn={`${name} of the ${a.subject} rating`}
+                onChoose={(value) => {
+                  const attributes = valueChosen(a.attributes, name, value);
+                  if (attributes) update("imageAnnotations", i, { ...a, attributes });
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+      <button
+        type="button"
+        className="tcip-btn w-full"
+        disabled={!activeSubject}
+        title={activeSubject ? undefined : "Choose a subject first"}
+        onClick={() =>
+          activeSubject && add("imageAnnotations", { subject: activeSubject, attributes: {} })
+        }
+      >
+        Add rating
+      </button>
     </div>
   );
 }

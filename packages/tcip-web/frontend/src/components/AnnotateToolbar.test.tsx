@@ -12,43 +12,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/api/client";
 import { resultsApi } from "@/api/inference";
-import { subjectsApi } from "@/api/subjects";
 import type { ImageBands, ScorerEntry } from "@/api/types.generated";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { useBandSelection } from "@/hooks/useBandSelection";
 import { NO_BAND_CHOICE, type BandChoice } from "@/lib/bandSelection";
-import { adoptLoad, refusedRegistryKey, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import { NO_MATCHES, reviewItems, type ReviewItem } from "@/lib/reviewItems";
 import { useStore } from "@/store";
 import type { AnnotateView, SubjectState } from "@/store/types";
-import { ANNOTATE_ANSWERS, loadOf, registryOf, SECOND_SUBJECT } from "@/test/annotate";
+import { ANNOTATE_ANSWERS, loadOf } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
 import { REGISTERED_MODELS } from "@/test/deliveryRecords";
-import {
-  BARE_REGISTRY,
-  LABEL_ANSWERS,
-  SERVED_ATTRIBUTES,
-  storedOf,
-  tokenOf,
-  UNSTORED,
-} from "@/test/labels";
+import { BARE_REGISTRY, LABEL_ANSWERS, SERVED_ATTRIBUTES, storedOf, UNSTORED } from "@/test/labels";
 import { QUEUE_ANSWERS } from "@/test/queue";
 import { thrown } from "@/test/refusals";
 import { openTestProject, RAW_SELECTION, SELECTED_SUBJECT, selected } from "@/test/store";
 
 const initialStoreState = useStore.getState();
 
-const { registry_saved: REGISTRY_SAVED, registry_loaded: REGISTRY_LOADED } = LABEL_ANSWERS;
-const LOADED = storedOf(REGISTRY_LOADED);
+const LOADED = storedOf(LABEL_ANSWERS.registry_loaded);
 
 /** The subjects the load route served, and the one subject they declare, by name. */
 const SERVED = LOADED.subjects;
 const [SERVED_NAME] = Object.keys(SERVED);
-
-/** The subject menu's entry of the served subject, and the pill naming it or nothing. */
-const SERVED_PILL = new RegExp(`^${SERVED_NAME}`);
-const SUBJECT_PILL = new RegExp(`${SERVED_NAME}|select subject`);
 
 const modeButton = (name: "Box" | "Polygon" | "Point") =>
   screen.getByRole("button", { name: new RegExp(`^${name}$`) });
@@ -334,233 +320,6 @@ describe("AnnotateToolbar Cut item", () => {
       "title",
       "Click two points on either side of the selected polygon to split it (x)",
     );
-  });
-});
-
-describe("AnnotateToolbar subject authoring", () => {
-  function seedDataset() {
-    openTestProject(selected({ count: 0 }));
-  }
-
-  function openSubjectMenu() {
-    fireEvent.click(screen.getByRole("button", { name: /select subject/ }));
-  }
-
-  /** Answer the name prompt, then the description prompt, each with the next of `answers`. */
-  function answerPrompt(...answers: (string | null)[]) {
-    const spy = vi.spyOn(window, "prompt");
-    for (const answer of answers) spy.mockReturnValueOnce(answer);
-    return spy;
-  }
-
-  it("registers a typed name with its surrounding whitespace stripped and its description", async () => {
-    // An untrimmed registry key would open a second subject that reads as the first.
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("  husk  ", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME, "husk"]);
-    expect(useStore.getState().gui.active_subject).toBe("husk");
-    expect(saveSpy).toHaveBeenCalledTimes(1);
-    expect(saveSpy.mock.calls[0][0].subjects).toEqual({
-      ...SERVED,
-      husk: { description: "one husk" },
-    });
-  });
-
-  it("adds nothing when the description prompt is dismissed", async () => {
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("husk", null);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("selects an existing subject rather than resetting its attribute definitions", async () => {
-    seedDataset();
-    const both = { ...SERVED, ...registryOf(SECOND_SUBJECT) };
-    act(() => useStore.getState().setRegistry(both, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt(SERVED_NAME);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(useStore.getState().registry.subjects).toEqual(both);
-    expect(useStore.getState().gui.active_subject).toBe(SERVED_NAME);
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("adds nothing when the prompt is dismissed or answered with only whitespace", async () => {
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    const promptSpy = answerPrompt(null);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-
-    promptSpy.mockReturnValue("   ");
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-    expect(useStore.getState().gui.active_subject).toBeNull();
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("posts the loaded registry version and stores the version the save returns", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(tokenOf(saveSpy.mock.calls[0][0].version)).toBe(LOADED.version);
-    expect(tokenOf(useStore.getState().registry.version)).toBe(REGISTRY_SAVED.version);
-  });
-
-  it("reloads the registry from the server when the save is refused", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // The refused optimistic add is discarded in favor of what the server actually holds.
-    expect(useStore.getState().registry.subjects).toEqual(LOADED.subjects);
-    expect(tokenOf(useStore.getState().registry.version)).toBe(LOADED.version);
-  });
-
-  it("stands a refused new subject on the dataset's new-subject key, shown by the canvas and not the toolbar, until the next add lands", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    const stale = LABEL_ANSWERS.registry_stale;
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockRejectedValueOnce(await thrown(stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk", "husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    const key = refusedRegistryKey("new subject", useStore.getState().gui.dataset!.dataset_root);
-    expect(useStore.getState().notifications).toEqual([
-      expect.objectContaining({
-        kind: "failure",
-        level: "error",
-        sentence: `Could not add the subject: ${stale.body.detail}`,
-        key,
-      }),
-    ]);
-    expect(screen.queryByTestId("entry-in-place")).toBeNull();
-
-    saveSpy.mockResolvedValue(REGISTRY_SAVED);
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-    expect(useStore.getState().notifications).toEqual([
-      expect.objectContaining({ key: undefined }),
-    ]);
-  });
-
-  it("gives the subject control the id focus returns to once a refused new subject is dismissed", () => {
-    seedDataset();
-    renderToolbar();
-    expect(screen.getByRole("button", { name: /select subject/ })).toHaveAttribute(
-      "id",
-      SUBJECT_CONTROL_ID,
-    );
-  });
-
-  it("reverts the optimistically set active subject when the save is refused", async () => {
-    seedDataset();
-    act(() => {
-      adoptLoad(REGISTRY_LOADED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    // The served subject is already active, so the pill reads its name rather than the default
-    // placeholder.
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT_PILL }));
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // "husk" was set optimistically as active; the refusal must not leave it active.
-    expect(useStore.getState().gui.active_subject).toBe(SERVED_NAME);
-  });
-
-  it("adopts the committed registry and keeps the active subject when the save's audit line is lost", async () => {
-    seedDataset();
-    act(() => {
-      adoptLoad(REGISTRY_LOADED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-    const gap = LABEL_ANSWERS.registry_audit_gap;
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(gap));
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    // The served subject is already active, so the pill reads its name rather than the default
-    // placeholder.
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT_PILL }));
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // The committed body is adopted as though the save had answered 200, and the optimistic
-    // active subject is kept rather than reverted (unlike an ordinary refusal above).
-    expect(tokenOf(useStore.getState().registry.version)).toBe(gap.body.detail.what.version);
-    expect(useStore.getState().gui.active_subject).toBe("husk");
-  });
-});
-
-describe("AnnotateToolbar subject menu attributes", () => {
-  it("holds the active subject's attributes under the subject list, absent with no subject", () => {
-    openTestProject(selected({ count: 0 }));
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    renderToolbar();
-    fireEvent.click(screen.getByRole("button", { name: /select subject/ }));
-    expect(screen.queryByTestId("subject-attributes")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    expect(screen.getByTestId("subject-attributes")).toBeInTheDocument();
-    expect(screen.getByText(`${SERVED_NAME} attributes`)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add attribute" })).toBeInTheDocument();
-  });
-
-  it("holds no per-shape value select inside the menu", () => {
-    const [declared] = Object.keys(SERVED_ATTRIBUTES);
-    openOnLoadedPhotograph();
-    act(() => {
-      useStore.getState().setRegistry(SERVED, UNSTORED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-    renderToolbar(NO_BAND_CHOICE, { focused: focusedNewBox() });
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    expect(screen.queryByRole("combobox", { name: declared })).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { subjectColor } from "@/api/subjects";
-import { AttributePanel, ValueButtons } from "@/components/annotate/AttributePanel";
+import { ValueButtons } from "@/components/annotate/AttributePanel";
 import { EnginePrompt } from "@/components/annotate/EnginePrompt";
 import { ReviewQueueLaunch } from "@/components/annotate/ReviewQueueLaunch";
 import { BandPicker } from "@/components/BandPicker";
@@ -28,13 +28,13 @@ import {
   type ImageFilter,
 } from "@/lib/imageFilter";
 import { currentImage } from "@/lib/paths";
-import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
+import { SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import type { ReviewItem } from "@/lib/reviewItems";
 import { useSubjectColors } from "@/lib/subjectColors";
 import { firstAttribute } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage, labelsRefusal } from "@/store/slices/canvas";
-import { selectProjectRoot, valueTarget } from "@/store/slices/gui";
+import { valueTarget } from "@/store/slices/gui";
 import { isFinished, TOOL_ARRAY, type AnnotateView, type SubjectState } from "@/store/types";
 
 /** A button that drops a menu beneath itself; the menu closes on any click outside it. */
@@ -195,13 +195,11 @@ export function AnnotateToolbar({
   focused: ReviewItem | null;
 }) {
   const dataset = useStore((s) => s.gui.dataset);
-  const projectRoot = useStore(selectProjectRoot);
   const mode = useStore((s) => s.gui.mode);
   const setMode = useStore((s) => s.setMode);
   const activeSubject = useStore((s) => s.gui.active_subject);
   const setActiveSubject = useStore((s) => s.setActiveSubject);
   const registry = useStore((s) => s.registry.subjects);
-  const discovered = useStore((s) => s.registry.discovered);
   const canvasBoxes = useStore((s) => canvasOnPage(s).boxes);
   const canvasPolygons = useStore((s) => canvasOnPage(s).polygons);
   const canvasPoints = useStore((s) => canvasOnPage(s).points);
@@ -258,32 +256,6 @@ export function AnnotateToolbar({
     { boxes: canvasBoxes, polygons: canvasPolygons, points: canvasPoints }[
       TOOL_ARRAY[target.shape]
     ][target.index];
-
-  async function addNewSubject() {
-    const found = discovered.filter((n) => !subjectNames.includes(n));
-    const name = window.prompt(
-      found.length
-        ? `New subject (in this dataset's labels: ${found.join(", ")}):`
-        : "New subject:",
-    );
-    if (!name) return;
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    if (subjectNames.includes(trimmed)) {
-      setActiveSubject(trimmed);
-      return;
-    }
-    const description = window.prompt(`What is one ${trimmed}? (its description)`);
-    if (description === null) return;
-    const previousSubject = activeSubject;
-    setActiveSubject(trimmed);
-    const landed = await saveRegistry(
-      { ...registry, [trimmed]: { description } },
-      "Could not add the subject",
-      refusedRegistryKey("new subject", dataset?.dataset_root ?? ""),
-    );
-    if (!landed && projectRoot && dataset) setActiveSubject(previousSubject);
-  }
 
   return (
     <div className="shrink-0 border-b border-tcip-border bg-tcip-panel">
@@ -382,19 +354,6 @@ export function AnnotateToolbar({
                       </button>
                     </div>
                   ))}
-                  <div className="mt-1 border-t border-tcip-border pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubjectMenuOpen(false);
-                        void addNewSubject();
-                      }}
-                      className="w-full px-2 py-1 text-left text-tcip-accent hover:bg-tcip-hover"
-                    >
-                      New subject
-                    </button>
-                  </div>
-                  <AttributePanel />
                 </div>
               </>
             )}

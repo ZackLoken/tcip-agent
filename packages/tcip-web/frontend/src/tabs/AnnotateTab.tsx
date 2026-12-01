@@ -26,6 +26,7 @@ import { PointOverlay } from "@/components/annotate/PointOverlay";
 import { ProposalShapes } from "@/components/annotate/ProposalShapes";
 import { ReviewStrip } from "@/components/annotate/ReviewStrip";
 import { SnapIndicator } from "@/components/annotate/SnapIndicator";
+import { SubjectsPane } from "@/components/annotate/SubjectsPane";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { CanvasStage } from "@/components/Canvas/CanvasStage";
 import { NotificationItem } from "@/components/Notifications";
@@ -1893,8 +1894,11 @@ export function AnnotateTab() {
           predictionsAvailable={!!bucket}
           focused={null}
         />
-        <div className="flex-1 flex items-center justify-center bg-tcip-canvas px-4">
+        <div className="relative flex-1 flex items-center justify-center bg-tcip-canvas px-4">
           <p className="text-tcip-muted">No image. Choose a date with images.</p>
+          <div className="pointer-events-none absolute top-3 bottom-3 left-3 z-10 flex flex-col items-start">
+            <SubjectsPane focused={null} />
+          </div>
         </div>
       </div>
     );
@@ -2059,22 +2063,26 @@ export function AnnotateTab() {
             <FlagMarks places={flagMarks} size={widths.labelSize} />
           </CanvasStage>
 
-          {/* Below the toolbar's menus, which drop over the canvas. */}
-          <div className="absolute top-12 left-3 right-3 z-10 flex flex-col gap-1 rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
-            <NotificationItem
-              placement="in place"
-              entryKey={refusedRegistryKey("new subject", dataset?.dataset_root ?? "")}
-              afterDismiss={() => document.getElementById(SUBJECT_CONTROL_ID)?.focus()}
-            />
-            {CANVAS_SLOTS.map((slot) => (
+          {/* Below the toolbar's menus, which drop over the canvas, and above the Legend pill:
+            the canvas's entries, then the Subjects pane, which scrolls inside what is left. */}
+          <div className="pointer-events-none absolute top-12 right-3 bottom-14 left-3 z-10 flex flex-col items-start gap-2">
+            <div className="pointer-events-auto flex flex-col gap-1 self-stretch rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
               <NotificationItem
-                key={slot}
                 placement="in place"
-                entryKey={canvasKey(slot, imgPath)}
-                afterDismiss={() => canvasColumnRef.current?.focus()}
-                action={slot === "reload" ? { label: "Reload", run: requestReload } : undefined}
+                entryKey={refusedRegistryKey("new subject", dataset?.dataset_root ?? "")}
+                afterDismiss={() => document.getElementById(SUBJECT_CONTROL_ID)?.focus()}
               />
-            ))}
+              {CANVAS_SLOTS.map((slot) => (
+                <NotificationItem
+                  key={slot}
+                  placement="in place"
+                  entryKey={canvasKey(slot, imgPath)}
+                  afterDismiss={() => canvasColumnRef.current?.focus()}
+                  action={slot === "reload" ? { label: "Reload", run: requestReload } : undefined}
+                />
+              ))}
+            </div>
+            <SubjectsPane focused={focused} />
           </div>
 
           {/* Floating canvas chrome, DOM order following the reading order (top-left, top-right,

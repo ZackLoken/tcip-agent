@@ -112,6 +112,8 @@ export interface GuiSlice {
   colorBy: ColorBy;
   /** Whether the help overlay is open. */
   helpOpen: boolean;
+  /** Whether the Annotate canvas's Subjects pane shows its body; held by this page only. */
+  subjectsPaneOpen: boolean;
 
   patchGui: (partial: Partial<GuiState>) => void;
   /** Clear the dataset selection, returning the GUI to the project front door. */
@@ -148,6 +150,7 @@ export interface GuiSlice {
   ) => void;
   setColorBy: (colorBy: ColorBy) => void;
   setHelpOpen: (open: boolean) => void;
+  setSubjectsPaneOpen: (open: boolean) => void;
 }
 
 export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, get) => ({
@@ -159,6 +162,7 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   activeValues: {},
   colorBy: "attribute",
   helpOpen: false,
+  subjectsPaneOpen: true,
 
   patchGui: (partial) => set((s) => ({ gui: { ...s.gui, ...partial } })),
   clearDataset: () => set((s) => ({ gui: holding(s.gui, null, null) })),
@@ -295,4 +299,5 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   },
   setColorBy: (colorBy) => set({ colorBy }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
+  setSubjectsPaneOpen: (subjectsPaneOpen) => set({ subjectsPaneOpen }),
 });
