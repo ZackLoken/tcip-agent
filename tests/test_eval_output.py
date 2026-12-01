@@ -55,9 +55,10 @@ FRAME = (64, 64)
 """The ``(width, height)`` a contract smoke synthesizes its batch at."""
 CLASSES = 3
 """The class or rank count a counted task's model is built and smoked at."""
-FLOAT32 = 1e-6
-"""The relative tolerance of an entropy the scorer takes in float32 against one worked in
-float64."""
+FLOAT32 = 32 * torch.finfo(torch.float32).eps
+"""The relative tolerance of an entropy the scorer takes in float32 against one worked in float64:
+one float32 rounding for each of the at most 32 terms an entropy here sums (eight pixels by three
+classes, and their mean)."""
 
 
 def _built(task: str) -> BespokeComposed:
@@ -179,6 +180,46 @@ def test_a_launch_preflight_refuses_an_uncomposed_classifier_naming_the_key(
 
     passed = _preflight(tmp_path / "composed", BESPOKE_CLASSIFIER)
     assert passed["valid"] is True, passed["issues"]
+
+
+@pytest.mark.parametrize("task", sorted(PREDICTION_KEY))
+def test_evaluate_refuses_an_uncomposed_model_naming_the_key(
+    task: str,
+) -> None:
+    """``evaluate`` raises for a model answering bare decode keys, naming the key it reads."""
+    import re
+
+    from tcip_mcp.pipelines.model_contract import synth_batch
+    from tcip_mcp.pipelines.schemas import ModelDims
+    from tcip_mcp.pipelines.training.evaluation import evaluate
+    from tests.bespoke_models import uncomposed
+
+    device = torch.device("cpu")
+    counted = {} if task == "regression" else {"num_classes": CLASSES}
+    batch = synth_batch(
+        task, {"in_chans": 3, "img_size": FRAME, **counted}, device
+    )
+    dims = (
+        ModelDims(in_chans=3, num_ranks=CLASSES)
+        if task == "ordinal"
+        else ModelDims(in_chans=3, **counted)
+    )
+    with pytest.raises(
+        ValueError, match=re.escape(repr(prediction_key(task)))
+    ):
+        evaluate(
+            uncomposed(_built(task)),
+            [batch],
+            device,
+            task,
+            dims=dims,
+            conf_threshold=None,
+            iou_threshold=IOU_THRESHOLD,
+            score_weights=None,
+            trait=None,
+            density=None,
+            mask_cut=None,
+        )
 
 
 def test_head_zero_is_read_by_its_index_whatever_the_outputs_order() -> None:
