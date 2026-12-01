@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tcip_store.model import Key, Version
 
 
@@ -35,6 +37,24 @@ class DatabaseRefusedError(StoreError):
     this store's, a root where a file a database keeps beside it was left without the database,
     or an operation the driver or the file system refused.
     """
+
+
+class StoreLostError(StoreError):
+    """A store this process opened failed as a lost drive leaves it, so the process refuses it.
+
+    ``database`` is the failed store's database path and ``seen`` what was seen there: the
+    driver's text, that the database file is gone, or the error a look for the file raised. The
+    sentence tells the person to reconnect the drive and restart the program that reported it.
+    """
+
+    def __init__(self, database: Path, seen: str) -> None:
+        """Take the failed store's database path and what was seen there."""
+        super().__init__(
+            f"{database} failed after this program opened it ({seen}); reconnect its drive "
+            "if it was removed, then restart the TCIP program that reported this."
+        )
+        self.database = database
+        self.seen = seen
 
 
 class BackendUnavailableError(StoreError):

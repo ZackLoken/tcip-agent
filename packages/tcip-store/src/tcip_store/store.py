@@ -65,8 +65,9 @@ def release_root(root: str | Path) -> None:
     """Close every connection the bound backend holds on ``root`` or on a root under it.
 
     Connections close on every thread, so the tree can be moved; every other root's connections
-    stay open. Waits for every operation using one of those connections to return. Refuses with
-    ``TransactionMisuseError`` inside an open transaction.
+    stay open. Waits for every operation using or opening one of those connections to return.
+    Those roots are no longer held, so a lost store's refusal (``StoreLostError``) on any of them
+    ends here. Refuses with ``TransactionMisuseError`` inside an open transaction.
     """
     refuse_inside_transaction("release_root")
     _backend().release(canonical_path(root))

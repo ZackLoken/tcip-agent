@@ -25,6 +25,7 @@ from tcip_store.errors import (
     NotFoundError,
     StoreBusyError,
     StoreError,
+    StoreLostError,
 )
 from tcip_store.model import REQUIRED, Key, LogPage, ReadDefault
 
@@ -200,10 +201,11 @@ STORE_READ_REFUSALS: tuple[type[StoreError], ...] = (
     DecodeError,
     DatabaseRefusedError,
     StoreBusyError,
+    StoreLostError,
 )
 """The errors a store read refuses under: an absent entry, bytes that do not decode, a database
-that will not open or answer, a lock another holder kept past the wait. Every other
-``StoreError`` is not about the read."""
+that will not open or answer, a lock another holder kept past the wait, a store this process
+lost. Every other ``StoreError`` is not about the read."""
 
 
 def read_raw[T](

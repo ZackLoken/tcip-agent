@@ -6,7 +6,9 @@ lock, so the file's existence marks a complete WAL database; a creation refuses 
 log or shared-memory index was left without the database. Every open verifies the schema and
 full synchronous before a single row is read, and changes nothing on disk. No connection on a
 published database checkpoints when it closes, so its log stays beside it after every exit. One
-writer at a time per root; in WAL the store's own writer never blocks a reader.
+writer at a time per root; in WAL the store's own writer never blocks a reader. A root a backend
+held that then fails as a lost drive leaves it is refused, with every root under it, until it is
+released or the process restarts.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from tcip_store.errors import (
     DecodeError,
     StoreBusyError,
     StoreError,
+    StoreLostError,
     TransactionMisuseError,
 )
 from tcip_store.file_backend import (
@@ -145,14 +148,56 @@ def _install_without_clobbering(temp: Path, destination: Path) -> None:
         os.unlink(temp)
 
 
+def _primary_code(exc: sqlite3.Error) -> int | None:
+    """Return a driver error's primary result code, the low eight bits of the extended one.
+
+    None when the driver attached no code.
+    """
+    code = getattr(exc, "sqlite_errorcode", None)
+    return None if code is None else code & 0xFF
+
+
 def contended(exc: sqlite3.Error) -> bool:
     """Return whether a driver error is another connection's lock, ``SQLITE_BUSY``.
 
-    The driver attaches the extended code, whose low eight bits are the primary one; an error the
-    driver attached no code to is not contention.
+    An error the driver attached no code to is not contention.
     """
-    code = getattr(exc, "sqlite_errorcode", None)
-    return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
+    return _primary_code(exc) == sqlite3.SQLITE_BUSY
+
+
+_LOST_CODES = frozenset({sqlite3.SQLITE_IOERR, sqlite3.SQLITE_NOTADB})
+"""The primary codes that mark a held root lost: the driver's I/O family, raised by a connection
+whose volume went away, and not-a-database, raised by an open after a volume's return."""
+
+_GONE = "its database file is gone"
+"""What was seen at a held root whose database file is no longer there."""
+
+
+def _at_or_under(path: str, root: str) -> bool:
+    """Return whether the canonical ``path`` is the canonical ``root`` or a path under it."""
+    return path == root or path.startswith(os.path.join(root, ""))
+
+
+def _seen_at(database: Path) -> str | None:
+    """Return None when the file ``database`` is there, else what a look for it saw.
+
+    What was seen is :data:`_GONE`, or the error the look raised.
+    """
+    try:
+        return None if database.is_file() else _GONE
+    except OSError as exc:
+        return str(exc)
+
+
+def _driver_error(exc: BaseException) -> sqlite3.Error | None:
+    """Return the driver error ``exc`` is, or the one this layer's refusal carries as its cause."""
+    if isinstance(exc, sqlite3.Error):
+        return exc
+    if isinstance(exc, DatabaseRefusedError) and isinstance(
+        exc.__cause__, sqlite3.Error
+    ):
+        return exc.__cause__
+    return None
 
 
 def verify_identity(conn: sqlite3.Connection, db_path: Path) -> None:
@@ -354,7 +399,12 @@ def _versioned(
 
 
 class SqliteBackend:
-    """The store over one SQLite database per root, one connection per process, thread and root."""
+    """The store over one SQLite database per root, one connection per process, thread and root.
+
+    It keeps the roots it has held a connection on and those it has marked lost, so a held root
+    that fails as a lost drive leaves it is refused (``StoreLostError``) with every root under it,
+    never answered as empty or built anew, until the root is released or the process restarts.
+    """
 
     def __init__(
         self, *, lock_timeout_s: float = DEFAULT_LOCK_TIMEOUT_S
@@ -365,12 +415,16 @@ class SqliteBackend:
         self._timeout_error = timeout_error
         self._connections: dict[tuple[int, int, str], sqlite3.Connection] = {}
         self._guard = threading.Lock()
-        # How many operations are using each connection right now; a release waits on it.
+        # How many operations are using or opening each slot right now; a release waits on it.
         self._busy: Counter[tuple[int, int, str]] = Counter()
         self._idle = threading.Condition(self._guard)
+        # Each canonical root a connection was registered on, with its database path.
+        self._held: dict[str, Path] = {}
+        # Each held root marked lost, with its database path and the first thing seen there.
+        self._lost: dict[str, tuple[Path, str]] = {}
 
     def close(self) -> None:
-        """Close every connection this backend opened."""
+        """Close every connection this backend opened; the roots it held and marked stay."""
         with self._guard:
             for conn in self._connections.values():
                 conn.close()
@@ -379,20 +433,85 @@ class SqliteBackend:
     def release(self, root: str) -> None:
         """Close every connection this backend holds on the canonical ``root`` or a root under it.
 
-        Connections close on every thread, once every operation using one of them has returned;
-        every other root's connections stay open and in use.
+        Connections close on every thread, once every operation using or opening one of them has
+        returned; those roots are no longer held, and their marks are forgotten. Every other
+        root's connections stay open and in use, and its mark stays.
         """
-        prefix = os.path.join(root, "")
-
-        def under(slot: tuple[int, int, str]) -> bool:
-            return slot[2] == root or slot[2].startswith(prefix)
-
         with self._idle:
             self._idle.wait_for(
-                lambda: not any(under(slot) for slot in self._busy)
+                lambda: not any(_at_or_under(s[2], root) for s in self._busy)
             )
-            for slot in [s for s in self._connections if under(s)]:
+            for slot in [
+                s for s in self._connections if _at_or_under(s[2], root)
+            ]:
                 self._connections.pop(slot).close()
+            for held in [h for h in self._held if _at_or_under(h, root)]:
+                del self._held[held]
+            for marked in [m for m in self._lost if _at_or_under(m, root)]:
+                del self._lost[marked]
+
+    # ── a lost store ────────────────────────────────────────────────────────────
+
+    def _lost_refusal(self, root: str) -> StoreLostError | None:
+        """Return the refusal of the canonical ``root`` when a mark covers it, else None.
+
+        A mark covers its own root and every root under it. Called under the guard.
+        """
+        for marked, (database, seen) in self._lost.items():
+            if _at_or_under(root, marked):
+                return StoreLostError(database, seen)
+        return None
+
+    def _refuse_if_lost(self, root: str) -> None:
+        """Raise ``StoreLostError`` when a mark covers the canonical ``root``."""
+        with self._guard:
+            lost = self._lost_refusal(root)
+        if lost is not None:
+            raise lost
+
+    def _lose(self, root: str, seen: str) -> None:
+        """Mark the canonical ``root`` lost with ``seen`` when it is held.
+
+        A root already marked keeps the first thing seen there.
+        """
+        with self._guard:
+            if root in self._held:
+                self._lost.setdefault(root, (self._held[root], seen))
+
+    def _classified(
+        self, root: str, exc: BaseException
+    ) -> StoreLostError | None:
+        """Mark the canonical ``root`` on a lost driver error, and return its refusal if covered.
+
+        The driver error is ``exc`` or the one this layer's refusal carries as its cause
+        (:func:`_driver_error`); its primary code in :data:`_LOST_CODES` marks a held root.
+        """
+        driver = _driver_error(exc)
+        with self._guard:
+            if (
+                driver is not None
+                and _primary_code(driver) in _LOST_CODES
+                and root in self._held
+            ):
+                self._lost.setdefault(root, (self._held[root], str(driver)))
+            return self._lost_refusal(root)
+
+    def _lose_above(self, root: str) -> None:
+        """Mark each held root above the canonical ``root`` whose database is gone or unexamined.
+
+        Raises ``StoreLostError`` when a mark then covers ``root``.
+        """
+        with self._guard:
+            above = {
+                held: database
+                for held, database in self._held.items()
+                if held != root and _at_or_under(root, held)
+            }
+        for held, database in above.items():
+            seen = _seen_at(database)
+            if seen is not None:
+                self._lose(held, seen)
+        self._refuse_if_lost(root)
 
     # ── database lifecycle ──────────────────────────────────────────────────────
 
@@ -407,8 +526,11 @@ class SqliteBackend:
     ) -> Generator[sqlite3.Connection | None]:
         """Yield this process, thread and root's connection, held in use until the block returns.
 
-        While held, :meth:`release` waits for it. With no database at ``root``, a write
-        (``create``) builds one and a read is answered with None. The connection waits up to
+        While held or being opened, :meth:`release` waits for it. With no database at ``root``, a
+        write (``create``) builds one and a read is answered with None, unless ``root`` is held or
+        lies under a held root whose database is gone. A root a mark covers is refused
+        (``StoreLostError``) before any connection is used, and a failure that marks it is refused
+        the same way before the block's count is lowered. The connection waits up to
         ``timeout_s`` on another connection's lock, the backend's ``lock_timeout_s`` when None.
 
         One connection per (pid, thread, root): a forked worker never reuses the parent's handles,
@@ -416,40 +538,85 @@ class SqliteBackend:
         """
         timeout = self.lock_timeout_s if timeout_s is None else timeout_s
         db_path = database_file(root)
-        slot = (os.getpid(), threading.get_ident(), canonical_path(root))
+        held_root = canonical_path(root)
+        slot = (os.getpid(), threading.get_ident(), held_root)
         with self._guard:
+            lost = self._lost_refusal(held_root)
+            if lost is not None:
+                raise lost
             conn = self._connections.get(slot)
-            if conn is not None:
-                self._busy[slot] += 1
-        reused = conn is not None
-        if conn is None:
-            try:
-                present = db_path.is_file()
-            except OSError as exc:
-                raise DatabaseRefusedError(
-                    f"{db_path} cannot be examined: {exc}"
-                ) from exc
-            if not present:
-                if not create:
+            self._busy[slot] += 1
+        try:
+            if conn is None:
+                conn = self._opened(
+                    db_path, root, held_root, keys, timeout, create=create
+                )
+                if conn is None:
                     yield None
                     return
-                self._publish(db_path, root, keys, timeout)
-            conn = open_verified(db_path, timeout)
-            with self._guard:
-                self._connections[slot] = conn
-                self._busy[slot] += 1
-        try:
-            if reused:
+                with self._guard:
+                    self._connections[slot] = conn
+                    self._held.setdefault(held_root, db_path)
+            else:
                 conn.execute(
                     f"pragma busy_timeout = {int(max(0.0, timeout) * 1000)}"
                 )
             yield conn
+        except (sqlite3.Error, DatabaseRefusedError) as exc:
+            lost = self._classified(held_root, exc)
+            if lost is not None:
+                raise lost from exc
+            raise
         finally:
             with self._idle:
                 self._busy[slot] -= 1
                 if not self._busy[slot]:
                     del self._busy[slot]
                 self._idle.notify_all()
+
+    def _opened(
+        self,
+        db_path: Path,
+        root: str,
+        held_root: str,
+        keys: tuple[Key, ...],
+        timeout_s: float,
+        *,
+        create: bool,
+    ) -> sqlite3.Connection | None:
+        """Open ``root``'s database, building it first for a write (``create``) when it is absent.
+
+        ``held_root`` is ``root``'s canonical spelling. Answers None for a read finding no
+        database. A held root whose database is gone, or whose look raises, is marked and
+        refused (``StoreLostError``), as is a root under a held root whose database is gone; a
+        look that raises on a root not held refuses as ``DatabaseRefusedError``. A held root's
+        open the driver cannot make (``SQLITE_CANTOPEN``) looks again for the file.
+        """
+        try:
+            present = db_path.is_file()
+        except OSError as exc:
+            self._lose(held_root, str(exc))
+            self._refuse_if_lost(held_root)
+            raise DatabaseRefusedError(
+                f"{db_path} cannot be examined: {exc}"
+            ) from exc
+        if not present:
+            self._lose(held_root, _GONE)
+            self._lose_above(held_root)
+            if not create:
+                return None
+            self._publish(db_path, root, keys, timeout_s)
+        try:
+            return open_verified(db_path, timeout_s)
+        except sqlite3.OperationalError as exc:
+            if _primary_code(exc) == sqlite3.SQLITE_CANTOPEN:
+                with self._guard:
+                    held = held_root in self._held
+                seen = _seen_at(db_path) if held else None
+                if seen is not None:
+                    self._lose(held_root, seen)
+                    self._refuse_if_lost(held_root)
+            raise
 
     def _publish(
         self,
@@ -462,8 +629,9 @@ class SqliteBackend:
 
         The transition lock is held across the existence re-check, the build and the install, so
         two creators serialize and the loser opens the winner's database. With no database there,
-        a log or shared-memory index left at the destination's sidecar names refuses
-        (``DatabaseRefusedError`` naming each) with nothing built or removed.
+        a root this backend holds by then is marked and refused (``StoreLostError``), and on a root
+        it does not hold a log or shared-memory index left at the destination's sidecar names
+        refuses (``DatabaseRefusedError`` naming each), with nothing built or removed.
         """
         started = time.monotonic()
         try:
@@ -472,8 +640,14 @@ class SqliteBackend:
         except self._timeout_error:
             raise StoreBusyError(keys[0], time.monotonic() - started) from None
         try:
+            held_root = canonical_path(root)
+            with self._guard:
+                registered = held_root in self._held
             if db_path.is_file():
                 return
+            if registered:
+                self._lose(held_root, _GONE)
+                self._refuse_if_lost(held_root)
             left = [
                 f"{path} (its {what})"
                 for name, what in _DATABASE_SIDECARS.items()
@@ -526,20 +700,22 @@ class SqliteBackend:
         """Turn a driver error raised inside into this layer's own refusal.
 
         ``blocked_on`` is the first key the call named, or the root a call naming no key lists.
-        Contention (:func:`contended`) raises ``StoreBusyError`` naming it; any other driver error
-        raises ``DatabaseRefusedError`` naming its root.
+        A driver error that marks its root (:meth:`_classified`), or meets a root a mark covers,
+        raises ``StoreLostError``; contention (:func:`contended`) raises ``StoreBusyError`` naming
+        it; any other driver error raises ``DatabaseRefusedError`` naming its root.
         """
         started = time.monotonic()
+        root = blocked_on if isinstance(blocked_on, str) else blocked_on.root
         try:
             yield
         except sqlite3.Error as exc:
+            lost = self._classified(canonical_path(root), exc)
+            if lost is not None:
+                raise lost from exc
             if contended(exc):
                 raise StoreBusyError(
                     blocked_on, time.monotonic() - started
                 ) from exc
-            root = (
-                blocked_on if isinstance(blocked_on, str) else blocked_on.root
-            )
             raise DatabaseRefusedError(
                 f"the store database under {root} refused the operation: {exc}"
             ) from exc
@@ -552,7 +728,9 @@ class SqliteBackend:
     ) -> Generator[sqlite3.Connection]:
         """Hold one ``begin immediate`` transaction over the single root a call names.
 
-        The write lock is taken up front rather than upgraded from a read.
+        The write lock is taken up front rather than upgraded from a read. A failure inside rolls
+        back through the error mapping; a refused rollback is noted on the failure, which is what
+        raises.
         """
         with ExitStack() as held:
             with self._mapped(keys[0]):
@@ -568,9 +746,15 @@ class SqliteBackend:
                 with self._mapped(keys[0]):
                     yield conn
                     conn.execute("commit")
-            except BaseException:
+            except BaseException as failed:
                 if conn.in_transaction:
-                    conn.execute("rollback")
+                    try:
+                        with self._mapped(keys[0]):
+                            conn.execute("rollback")
+                    except StoreError as unrolled:
+                        failed.add_note(
+                            f"its rollback was refused too: {unrolled}"
+                        )
                 raise
 
     def _put(self, conn: sqlite3.Connection, key: Key, data: bytes) -> None:

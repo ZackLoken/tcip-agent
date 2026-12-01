@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 import tcip_store as ts
-from tcip_store.file_backend import _DATABASE_SIDECARS, database_file
+from tcip_store.file_backend import (
+    _DATABASE_SIDECARS,
+    DATABASE_FILENAME,
+    database_file,
+)
 from tcip_store.sqlite_backend import encode_parts
 
 if TYPE_CHECKING:
@@ -45,14 +49,84 @@ def unopenable_database(root: str | Path) -> Iterator[Path]:
     ts.release_root(root)
     path = database_file(str(root))
     path.parent.mkdir(parents=True, exist_ok=True)
-    for name in _DATABASE_SIDECARS:
-        path.with_name(name).unlink(missing_ok=True)
-    path.write_bytes(NON_DATABASE)
+    overwrite_database(root)
     try:
         yield path
     finally:
         ts.release_root(root)
         path.unlink()
+
+
+def overwrite_database(root: str | Path) -> Path:
+    """Remove ``root``'s log and shared-memory index and put :data:`NON_DATABASE` over its database.
+
+    Releases nothing, so a backend that held ``root`` still holds it. Returns the database path,
+    which then holds bytes the identity check refuses, with neither file beside it.
+    """
+    path = database_file(str(root))
+    for name in _DATABASE_SIDECARS:
+        path.with_name(name).unlink(missing_ok=True)
+    path.write_bytes(NON_DATABASE)
+    return path
+
+
+def overwrite_database_header(root: str | Path) -> Path:
+    """Write :data:`NON_DATABASE` over the start of ``root``'s database, in place.
+
+    The file is opened for update rather than replaced, so it can be written while a connection
+    holds it open; its log and shared-memory index are left beside it. Releases nothing. Returns
+    the database path.
+    """
+    path = database_file(str(root))
+    with path.open("r+b") as handle:
+        handle.write(NON_DATABASE)
+    return path
+
+
+def remove_database(root: str | Path, *, keep: tuple[str, ...] = ()) -> Path:
+    """Remove ``root``'s database and each file beside it but those ``keep`` names.
+
+    ``keep`` holds sidecar names (``_DATABASE_SIDECARS``'s keys). Releases nothing, so a backend
+    that held ``root`` still holds it, and its connections must be closed first where the
+    platform refuses to remove an open file. Returns the database path, then absent.
+    """
+    path = database_file(str(root))
+    path.unlink()
+    for name in _DATABASE_SIDECARS:
+        if name not in keep:
+            path.with_name(name).unlink(missing_ok=True)
+    return path
+
+
+def remove_databases_under(tree: Path) -> list[Path]:
+    """Remove every store database at or under ``tree``, with each file beside it.
+
+    Releases nothing. Returns the database paths removed, ``tree``'s own first when it has one.
+    """
+    found = sorted(
+        tree.rglob(DATABASE_FILENAME), key=lambda path: len(path.parts)
+    )
+    return [remove_database(path.parent.parent) for path in found]
+
+
+LOST_ADVICE = (
+    "reconnect its drive if it was removed, "
+    "then restart the TCIP program that reported this."
+)
+"""The words every refusal of a lost store ends with."""
+
+
+def assert_lost(refused: BaseException | str, database: Path) -> None:
+    """Assert ``refused`` is a lost store's refusal naming ``database``, its sentence whole.
+
+    ``refused`` is the raised error, or the text a door answered with it. A raised error is
+    asserted to be ``StoreLostError`` after its text is checked.
+    """
+    text = str(refused)
+    assert f"{database} failed after this program opened it (" in text, text
+    assert LOST_ADVICE in text, text
+    if isinstance(refused, BaseException):
+        assert type(refused).__name__ == "StoreLostError", type(refused)
 
 
 def connected(
