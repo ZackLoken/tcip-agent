@@ -125,7 +125,7 @@ bearing (denormalizing, cropping, drawing); read the frame and the pixels throug
 | `propose_annotations` | Run a named proposal engine over an image, whole-frame or over named grid cells |
 | `push_panel_event` | Push one of the four panel events (`banner`, a note a GUI page open at the push lists in its notifications until a person dismisses it there, and a page opened later lists only while the backend still holds it, at the latest until the open project changes or the backend restarts; `labels_written`; `annotate_focus`; `canvas_state_request`) to a GUI panel over the tcip-web backend for this server's project; delivered only while the GUI has that project open |
 | `prioritize_review_queue` | Rank images by an active-learning scorer `scorer_catalog` lists for the next review batch, skipping those marked finished for a subject |
-| `scorer_catalog` | List each scorer a review queue may name, with the values its block states |
+| `scorer_catalog` | List each scorer a review queue may name, with the values its block states and whether it reads a detector's detections |
 | `triage_predictions` | Sort a registered checkpoint's own predictions into a needs-review queue by a stated confidence band and its rationale, beside the images whose predictions carry no confidence at all; writes nothing |
 
 ## Engine-assisted auto-labeling (the engine is a capability, not a fixed method)
@@ -355,5 +355,11 @@ ships after sign-off.
   `subject` named it skips the images whose label document marks that subject finished and hands
   them to the scorer as the labeled images, which a scorer measuring distance from what is
   labeled needs
+- `conf` is stated on every call, null allowed: for a detector ranked by a scorer
+  `scorer_catalog` lists as reading detections it is the least confidence a detection keeps for
+  the ranking, and that scorer reads the detections of an untiled pass at it, each frame capped
+  at the object density the checkpoint recorded; for any other checkpoint or scorer it is null.
+  Leaving it null where it governs, or stating it where it governs nothing, is refused
 - `prioritize_review_queue` returns a prioritized list for the annotator, beside the scorer block,
-  budget and rationale it ranked under
+  budget and rationale it ranked under and the execution record of the pass whose detections the
+  scorer read, null when it read none
