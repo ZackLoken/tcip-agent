@@ -16,6 +16,7 @@ import {
   AddAttributeValue,
   AttributesRefusal,
   ImageRatings,
+  ValueButtons,
 } from "@/components/annotate/AttributePanel";
 import { ColorPickerModal } from "@/components/ColorPickerModal";
 import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
@@ -25,7 +26,7 @@ import {
   setSubjectColorOverride,
   useSubjectColors,
 } from "@/lib/subjectColors";
-import { firstAttribute, valueColor } from "@/lib/symbology";
+import { firstAttribute } from "@/lib/symbology";
 import { useStore } from "@/store";
 import { canvasOnPage } from "@/store/slices/canvas";
 import { selectProjectRoot, valueTarget } from "@/store/slices/gui";
@@ -39,76 +40,6 @@ function valueCounts(shapes: CanvasAnnotation[], attribute: string): Map<string,
     counts.set(value, (counts.get(value) ?? 0) + 1);
   }
   return counts;
-}
-
-/** One attribute's values as the pane lists them: "unset" first, then each declared value, each
- *  with its count on this image; the first attribute's lead with the digit that chooses them and
- *  the color they draw in. The chosen one is pressed, unset while none is. */
-function AttributeValues({
-  subject,
-  attribute,
-  values,
-  first,
-  counts,
-  chosen,
-  actsOn,
-  onChoose,
-}: {
-  subject: string;
-  attribute: string;
-  values: string[];
-  first: boolean;
-  counts: Map<string, number>;
-  chosen: string | undefined;
-  actsOn: string;
-  onChoose: (value: string | null) => void;
-}) {
-  return (
-    <div role="group" aria-label={attribute} className="mt-1.5">
-      <div className="px-1.5 pb-0.5 text-[12px] text-tcip-muted">{attribute}</div>
-      <ul>
-        {[null, ...values].map((value, i) => {
-          const word = value ?? "unset";
-          const count = counts.get(value ?? "") ?? 0;
-          const digit = first && i < 10 ? i : null;
-          const pressed = (chosen ?? null) === value;
-          const lead = digit === null ? word : `${digit} ${word}`;
-          return (
-            <li key={word}>
-              <button
-                type="button"
-                aria-pressed={pressed}
-                aria-label={`${lead}, ${count} on this image, ${actsOn}`}
-                title={value === null ? `No ${attribute} value` : value}
-                onClick={() => onChoose(value)}
-                className={`flex h-6 w-full items-center gap-1.5 rounded-[4px] px-1.5 text-left ${
-                  pressed ? "bg-tcip-accent text-white" : "text-tcip-fg hover:bg-tcip-hover"
-                }`}
-              >
-                {digit !== null && <kbd className="tcip-keycap">{digit}</kbd>}
-                {first && (
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-xs border border-black/40"
-                    style={{ background: valueColor(values, value ?? undefined) }}
-                    aria-hidden
-                  />
-                )}
-                <span className="min-w-0 flex-1 truncate">{word}</span>
-                <span
-                  className={`font-mono tabular-nums ${pressed ? "text-white/85" : "text-tcip-muted"}`}
-                >
-                  {count}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="px-1.5 pt-0.5">
-        <AddAttributeValue subject={subject} attribute={attribute} />
-      </div>
-    </div>
-  );
 }
 
 /** The Subjects pane as the module describes it, open or collapsed as the store holds it. */
@@ -195,6 +126,7 @@ export function SubjectsPane({
 
   const activeListed = activeSubject !== null && activeSubject in registry;
 
+  // The pane's width, 240 px (w-60), is provisional: set by eye to fit the scratch project's names.
   return (
     <section
       aria-labelledby={`${bodyId}-title`}
@@ -289,23 +221,30 @@ export function SubjectsPane({
                   {active && (
                     <div className="pr-1 pl-7">
                       {attributes.map(([attribute, def], i) => (
-                        <AttributeValues
-                          key={attribute}
-                          subject={name}
-                          attribute={attribute}
-                          values={def.values}
-                          first={i === 0}
-                          counts={valueCounts(activeShapes, attribute)}
-                          chosen={
-                            target ? targetShape?.attributes[attribute] : activeValues?.[attribute]
-                          }
-                          actsOn={
-                            target
-                              ? `${attribute} of the selected shape`
-                              : `${attribute} new boxes take`
-                          }
-                          onChoose={(value) => chooseValue(target, name, attribute, value)}
-                        />
+                        <div key={attribute} className="mt-1.5">
+                          <ValueButtons
+                            listed
+                            attribute={attribute}
+                            values={def.values}
+                            digits={i === 0}
+                            swatches={i === 0}
+                            counts={valueCounts(activeShapes, attribute)}
+                            chosen={
+                              target
+                                ? targetShape?.attributes[attribute]
+                                : activeValues?.[attribute]
+                            }
+                            actsOn={
+                              target
+                                ? `${attribute} of the selected shape`
+                                : `${attribute} new boxes take`
+                            }
+                            onChoose={(value) => chooseValue(target, name, attribute, value)}
+                          />
+                          <div className="px-1.5 pt-0.5">
+                            <AddAttributeValue subject={name} attribute={attribute} />
+                          </div>
+                        </div>
                       ))}
                       <div className="mt-1.5 px-1.5">
                         <AddAttribute subject={name} />

@@ -10,53 +10,93 @@ import { useStore } from "@/store";
 import { canvasOnPage } from "@/store/slices/canvas";
 import { valueChosen } from "@/store/slices/gui";
 
-/** One attribute's choices as a row of buttons: "unset" first, then each value in its color. The
- *  `chosen` one is pressed, unset while none is. Each button's accessible name begins with its
- *  visible text and names `actsOn`; a click answers the value, null for unset. */
+/** One attribute's choices: "unset" first, then each of `values`, the `chosen` one pressed (unset
+ *  while none is), a click answering the value, null for unset. Each choice shows its value's color
+ *  unless `swatches` is false, leads with the digit key that chooses it (0 for unset, then the first
+ *  nine values) while `digits`, and ends with how many shapes hold it while `counts` gives them,
+ *  unset under the empty key. Its accessible name begins with its visible text and names `actsOn`.
+ *  `listed` lays the choices out as full-width rows under the attribute's name, else as one
+ *  wrapping row beside it. */
 export function ValueButtons({
   attribute,
   values,
   chosen,
   actsOn,
   onChoose,
+  digits = false,
+  swatches = true,
+  counts,
+  listed = false,
 }: {
   attribute: string;
   values: string[];
   chosen: string | undefined;
   actsOn: string;
   onChoose: (value: string | null) => void;
+  digits?: boolean;
+  swatches?: boolean;
+  counts?: ReadonlyMap<string, number>;
+  listed?: boolean;
 }) {
-  const choices = [null, ...values];
-  return (
+  const choices = [null, ...values].map((value, i) => {
+    const word = value ?? "unset";
+    const digit = digits && i < 10 ? i : null;
+    const count = counts && (counts.get(value ?? "") ?? 0);
+    const pressed = (chosen ?? null) === value;
+    const lead = digit === null ? word : `${digit} ${word}`;
+    const name = [lead, count === undefined ? null : `${count} on this image`, actsOn]
+      .filter((part) => part !== null)
+      .join(", ");
+    const button = (
+      <button
+        key={word}
+        type="button"
+        aria-pressed={pressed}
+        aria-label={name}
+        title={value === null ? `No ${attribute} value` : value}
+        onClick={() => onChoose(value)}
+        className={
+          listed
+            ? `flex h-6 w-full items-center gap-1.5 rounded-[4px] px-1.5 text-left ${
+                pressed ? "bg-tcip-accent text-white" : "text-tcip-fg hover:bg-tcip-hover"
+              }`
+            : `flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold ${
+                pressed ? "bg-tcip-accent text-white" : "text-tcip-muted hover:text-tcip-fg"
+              }`
+        }
+      >
+        {digit !== null && <kbd className="tcip-keycap">{digit}</kbd>}
+        {swatches && (
+          <span
+            className="h-2.5 w-2.5 shrink-0 rounded-xs border border-black/40"
+            style={{ background: valueColor(values, value ?? undefined) }}
+            aria-hidden
+          />
+        )}
+        {listed ? <span className="min-w-0 flex-1 truncate">{word}</span> : word}
+        {count !== undefined && (
+          <span
+            className={`font-mono tabular-nums ${pressed ? "text-white/85" : "text-tcip-muted"}`}
+          >
+            {count}
+          </span>
+        )}
+      </button>
+    );
+    return listed ? <li key={word}>{button}</li> : button;
+  });
+  return listed ? (
+    <div role="group" aria-label={attribute}>
+      <div className="px-1.5 pb-0.5 text-[12px] text-tcip-muted">{attribute}</div>
+      <ul>{choices}</ul>
+    </div>
+  ) : (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={attribute}>
       <span className="truncate text-tcip-muted" title={attribute}>
         {attribute}
       </span>
       <div className="inline-flex flex-wrap gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
-        {choices.map((value) => {
-          const word = value ?? "unset";
-          const pressed = (chosen ?? null) === value;
-          return (
-            <button
-              key={word}
-              type="button"
-              aria-pressed={pressed}
-              aria-label={`${word}, ${actsOn}`}
-              title={value === null ? `No ${attribute} value` : value}
-              onClick={() => onChoose(value)}
-              className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold ${
-                pressed ? "bg-tcip-accent text-white" : "text-tcip-muted hover:text-tcip-fg"
-              }`}
-            >
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-xs border border-black/40"
-                style={{ background: valueColor(values, value ?? undefined) }}
-                aria-hidden
-              />
-              {word}
-            </button>
-          );
-        })}
+        {choices}
       </div>
     </div>
   );
