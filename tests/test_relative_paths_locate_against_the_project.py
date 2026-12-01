@@ -385,6 +385,7 @@ def _prioritize_review_queue(project: Path) -> list[str]:
         prioritize_review_queue,
     )
     from tests._producer_fixtures import mark_complete
+    from tests._verified_checkpoint_fixtures import SAMPLE_CONF
 
     mark_complete(project / IMAGE, SUBJECT, project=project)
     result = prioritize_review_queue(
@@ -394,6 +395,7 @@ def _prioritize_review_queue(project: Path) -> list[str]:
         scorer=COMBINED_SCORER,
         budget=len(STEMS),
         rationale=RATIONALE,
+        conf=SAMPLE_CONF,
         subject=SUBJECT,
     )
     assert isinstance(result, ReviewQueue), result

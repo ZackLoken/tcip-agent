@@ -6,18 +6,22 @@ Each door ranking images skips the images whose label document marks the named s
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
 from tcip_mcp.pipelines.active_learning import ScorerSpec, scorer_catalog
+from tcip_mcp.pipelines.execution import Execution
 from tcip_mcp.registry_paths import located
 from tcip_mcp.server import tool
 
 tool()(scorer_catalog)
 
 if TYPE_CHECKING:
+    import torch
+
     from tcip_mcp.model_registry import VerifiedCheckpoint
+    from tcip_mcp.pipelines.active_learning.scorer import Detections
     from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.execution import Preparation, Stated
 
@@ -38,7 +42,8 @@ class ReviewQueue(BaseModel):
     """A ranked review queue: what it was ranked under, its checkpoint's task, counts and entries.
 
     ``queue`` is the top ``budget`` of ``total_candidates`` images, highest first;
-    ``reviewed_skipped`` counts the images skipped as finished for the subject.
+    ``reviewed_skipped`` counts the images skipped as finished for the subject. ``execution`` is
+    the record of the detector pass whose detections the scorer read, ``None`` when it read none.
     """
 
     scorer: ScorerSpec
@@ -48,6 +53,7 @@ class ReviewQueue(BaseModel):
     total_candidates: int
     reviewed_skipped: int
     queue: list[QueueEntry]
+    execution: Execution | None
 
 
 def _load_or_refuse(
@@ -172,6 +178,23 @@ def _untiled(
         return {"error": f"torch/torchvision unavailable: {e}"}
 
 
+def _governed(model: torch.nn.Module, conf: float) -> None:
+    """Set ``model``'s operating point to the floor ``conf`` and the cap it holds.
+
+    Refuses (``ValueError``, ``operating_point.set_detector_operating_point``'s sentence) a model
+    that does not expose both knobs.
+    """
+    from tcip_mcp.pipelines.operating_point import (
+        DETECTIONS_PER_IMG,
+        set_detector_operating_point,
+    )
+
+    held_cap: Any = getattr(model, DETECTIONS_PER_IMG, None)
+    set_detector_operating_point(
+        model, score_thresh=conf, detections_per_img=held_cap
+    )
+
+
 @tool()
 def prioritize_review_queue(
     project: Path,
@@ -180,13 +203,15 @@ def prioritize_review_queue(
     scorer: ScorerSpec,
     budget: int,
     rationale: str,
+    conf: float | None,
     subject: str | None = None,
 ) -> ReviewQueue | dict[str, str]:
     """Rank unfinished images by active-learning informativeness into a review queue.
 
     Scores every candidate with ``scorer`` and returns the ``budget`` most uncertain/diverse frames
     first as the :class:`ReviewQueue`, each ``queue`` entry a :class:`QueueEntry` naming its image
-    by its logical name, beside the scorer block, the budget and ``rationale``.
+    by its logical name, beside the scorer block, the budget, ``rationale`` and the execution
+    record of the detector pass the scorer read, if any.
 
     When ``checkpoint_path`` names a checkpoint produced by a run bound to a selection, each
     entry's ``reference_member`` is matched against the calibration and holdout samples that run's
@@ -203,6 +228,11 @@ def prioritize_review_queue(
             are refused.
         budget: Number of images to return.
         rationale: Why the queue is ranked and sized as stated.
+        conf: The least confidence a detection keeps for this ranking, from 0 to 1: stated for
+            a detector ranked by a scorer ``scorer_catalog`` lists as reading detections, which
+            then reads the detections of an untiled pass at it, each frame capped at the object
+            density its checkpoint recorded; null for any other checkpoint or scorer. Stating
+            it where it governs nothing, or leaving it null where it governs, is refused.
         subject: The subject whose finished images (marked complete in their label document)
             are skipped and handed to the scorer as the labeled images; omitted ranks every
             candidate image against none.
@@ -215,6 +245,7 @@ def prioritize_review_queue(
         scorer=scorer,
         budget=budget,
         rationale=rationale,
+        conf=conf,
         subject=subject,
     )
 
@@ -227,6 +258,7 @@ def ranked_review_queue(
     scorer: ScorerSpec,
     budget: int,
     rationale: str,
+    conf: float | None,
     subject: str | None,
 ) -> ReviewQueue | dict[str, str]:
     """Rank the unfinished images under ``images_dir`` by the scorer ``scorer`` builds.
@@ -236,6 +268,15 @@ def ranked_review_queue(
     registered checkpoint at the established location ``checkpoint_path``, answered as the
     :class:`ReviewQueue`, or the refusal ``{"error": ...}``, a scorer's own refusal among them;
     ``subject``'s finished images are skipped and handed to the scorer as the labeled images.
+
+    A detector ranked by a scorer reading detections is handed the prediction of an untiled
+    pass stating ``conf`` (:func:`~tcip_mcp.pipelines.execution.prepare`), whose execution record
+    the queue carries; ``conf`` stated for any other checkpoint is stated to that pass too. The
+    pass's refusals answer (no ``conf`` for a detector, a ``conf`` for a head, a ``conf`` out of
+    bounds, no recorded object density, a model exposing no operating-point knob), as does a
+    ``conf`` stated for a detector whose scorer reads no detections, whether or not a candidate
+    remains; no image is read for an empty queue. Otherwise the scorer reads the checkpoint's
+    predictor alone.
     """
     checkpoint = _load_or_refuse(checkpoint_path, project)
     if isinstance(checkpoint, dict):
@@ -244,40 +285,62 @@ def ranked_review_queue(
     if isinstance(queued, dict):
         return queued
     sources, finished = queued
+    from tcip_mcp.pipelines.active_learning.scorer import resolve_scorer
+    from tcip_mcp.pipelines.execution import Stated
+    from tcip_mcp.pipelines.model_contract import DETECTOR_TASKS
+
     try:
         task = checkpoint.task
-    except ValueError as exc:
+        resolved = resolve_scorer(scorer, task)
+    except (ValueError, TypeError) as exc:
         return {"error": str(exc)}
+    detector = task in DETECTOR_TASKS
+    if detector and conf is not None and not resolved.reads_detections:
+        return {
+            "error": f"scorer {scorer.name!r} reads no detection score, and this call states "
+            f"conf {conf}: a floor governs only the detections a scorer reads. State conf null "
+            f"for {scorer.name!r}, or name a scorer scorer_catalog lists as reading detections."
+        }
 
-    if not sources:
-        return ReviewQueue(
-            scorer=scorer,
-            budget=budget,
-            rationale=rationale,
-            task=task,
-            total_candidates=0,
-            reviewed_skipped=len(finished),
-            queue=[],
-        )
-
-    from tcip_mcp.pipelines.execution import Stated
-
-    prep = _untiled(checkpoint, Stated())
-    if isinstance(prep, dict):
-        return prep
-    from tcip_mcp.pipelines.active_learning.scorer import resolve_scorer
-
-    try:
-        # A scorer answers the candidates it was handed, whatever their type.
-        scored: list[tuple[Any, float]] = resolve_scorer(scorer, task).score(
-            sources, finished, prep.predictor
-        )[:budget]
-    except (ValueError, TypeError) as e:
-        return {"error": str(e)}
+    execution: Execution | None = None
+    scored: list[tuple[Any, float]] = []
+    passing = conf is not None or (detector and resolved.reads_detections)
+    if passing or sources:
+        try:
+            stated = (
+                Stated(
+                    tile=False,
+                    conf=conf,
+                    masks=False if task == "instance_seg" else None,
+                    rationale=rationale,
+                )
+                if passing
+                else Stated()
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        prep = _untiled(checkpoint, stated)
+        if isinstance(prep, dict):
+            return prep
+        detections: Detections | None = None
+        try:
+            if passing:
+                ran = prep.runnable()
+                _governed(ran.predictor.model, cast(float, ran.execution.conf))
+                execution, detections = ran.execution, ran.predict
+            if sources:
+                # A scorer answers the candidates it was handed, whatever their type.
+                scored = resolved.scorer.score(
+                    sources, finished, prep.predictor, detections
+                )[:budget]
+        except (ValueError, TypeError) as e:
+            return {"error": str(e)}
 
     from tcip_mcp.pipelines.image_utils import logical_image_name, stem_of
 
-    reference_stems = _reference_stems(checkpoint, images_dir, project)
+    reference_stems = (
+        _reference_stems(checkpoint, images_dir, project) if scored else None
+    )
     return ReviewQueue(
         scorer=scorer,
         budget=budget,
@@ -285,6 +348,7 @@ def ranked_review_queue(
         task=task,
         total_candidates=len(sources),
         reviewed_skipped=len(finished),
+        execution=execution,
         queue=[
             QueueEntry(
                 image=logical_image_name(p),

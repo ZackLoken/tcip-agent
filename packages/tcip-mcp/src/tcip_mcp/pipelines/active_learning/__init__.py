@@ -71,9 +71,11 @@ class ScorerSpec(BaseModel):
     def _admitted(self) -> Self:
         from tcip_mcp.pipelines.active_learning.scorer import SCORER_REGISTRY
 
-        factory = SCORER_REGISTRY.get(self.name)
-        if factory is not None and self.model_extra is not None:
-            values = values_model(factory).model_validate(self.model_extra)
+        registered = SCORER_REGISTRY.get(self.name)
+        if registered is not None and self.model_extra is not None:
+            values = values_model(registered.factory).model_validate(
+                self.model_extra
+            )
             self.model_extra.update(
                 {
                     name: getattr(values, name)
@@ -84,15 +86,18 @@ class ScorerSpec(BaseModel):
 
 
 class ScorerEntry(BaseModel):
-    """One registered scorer: its name and the JSON Schema of the values a block naming it states.
+    """One registered scorer: its name, its values' JSON Schema and whether it reads detections.
 
     ``values_schema`` is its factory's :func:`values_model`'s, the model a :class:`ScorerSpec` is
     validated by: the values by name under ``properties``, the ones a block must state under
-    ``required``, and any definition they reference under ``$defs``.
+    ``required``, and any definition they reference under ``$defs``. ``reads_detections`` is
+    whether it ranks a detector by the detections of a pass at a stated floor, so a review queue
+    naming it over a detector states that floor.
     """
 
     name: str
     values_schema: dict[str, JsonValue]
+    reads_detections: bool
 
 
 class ScorerCatalog(BaseModel):
@@ -102,15 +107,18 @@ class ScorerCatalog(BaseModel):
 
 
 def scorer_catalog() -> ScorerCatalog:
-    """List each registered scorer with the JSON Schema of the values a block naming it states."""
+    """List each registered scorer, its values' JSON Schema and whether it reads detections."""
     from tcip_mcp.pipelines.active_learning.scorer import SCORER_REGISTRY
 
     return ScorerCatalog(
         scorers=[
             ScorerEntry(
                 name=name,
-                values_schema=values_model(factory).model_json_schema(),
+                values_schema=values_model(
+                    registered.factory
+                ).model_json_schema(),
+                reads_detections=registered.reads_detections,
             )
-            for name, factory in SCORER_REGISTRY.items()
+            for name, registered in SCORER_REGISTRY.items()
         ]
     )

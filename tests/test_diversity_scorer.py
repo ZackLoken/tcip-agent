@@ -14,6 +14,7 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tcip_mcp.pipelines.active_learning.scorer import Detections
     from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.inference.generic_predictor import (
         GenericPredictor,
@@ -30,7 +31,7 @@ def test_diversity_scorer_no_backbone_raises(tmp_path: Path) -> None:
     predictor = predictor_for(tmp_path, "build_linear", "classification")
     image = tmp_path / "whatever.png"
     with pytest.raises(RuntimeError, match="backbone"):
-        DiversityScorer().score([image], [image], predictor)
+        DiversityScorer().score([image], [image], predictor, None)
 
 
 def test_diversity_with_no_labeled_image_refuses_naming_the_finished_images(
@@ -55,7 +56,9 @@ def test_diversity_with_no_labeled_image_refuses_naming_the_finished_images(
             }
         )
         with pytest.raises(ValueError, match="no image finished") as refused:
-            resolve_scorer(block, "classification").score([img], [], predictor)
+            resolve_scorer(block, "classification").scorer.score(
+                [img], [], predictor, None
+            )
         assert "'uncertainty'" in str(refused.value)
 
 
@@ -84,6 +87,7 @@ def test_combined_adds_min_max_scaled_terms_a_constant_term_scaling_to_zeros(
             image_paths: list[Path | BandGroupRef],
             labeled: list[Path | BandGroupRef],
             predictor: GenericPredictor,
+            detections: Detections | None,
         ) -> list[tuple[Path | BandGroupRef, float]]:
             return sorted(
                 ((p, self.table[stem_of(p)]) for p in image_paths),
@@ -97,7 +101,7 @@ def test_combined_adds_min_max_scaled_terms_a_constant_term_scaling_to_zeros(
     scorer.unc = _Table({"a": 0.3, "b": 0.3, "c": 0.3})
     scorer.div = _Table({"a": 0.2, "b": 0.6, "c": 0.4})
 
-    ranked = scorer.score(images, [], cast("GenericPredictor", None))
+    ranked = scorer.score(images, [], cast("GenericPredictor", None), None)
 
     assert [stem_of(p) for p, _ in ranked] == ["b", "c", "a"]
     assert [s for _, s in ranked] == pytest.approx([2.0, 1.0, 0.0])
@@ -135,7 +139,7 @@ def test_diversity_ranks_by_scipys_cosine_distance_to_the_nearest_labeled_image(
 
     ranked = resolve_scorer(
         ScorerSpec(name="diversity"), "classification"
-    ).score(candidates, labeled, predictor)
+    ).scorer.score(candidates, labeled, predictor, None)
 
     def band_means(images: list[Path]) -> np.ndarray:
         return np.stack(

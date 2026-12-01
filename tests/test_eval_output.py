@@ -247,7 +247,7 @@ def _scored(predictor: object, task: str, tmp_path: Path) -> float:
 
     frame = write_image(tmp_path / "frame.png", (16, 16))
     ((_path, score),) = UncertaintyScorer(task=task).score(
-        [frame], [], predictor
+        [frame], [], predictor, None
     )
     return score
 

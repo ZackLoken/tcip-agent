@@ -52,6 +52,7 @@ from tools.generate_open_fixture import (
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
+    from tcip_mcp.pipelines.active_learning.scorer import Detections
     from tcip_mcp.pipelines.inference.generic_predictor import GenericPredictor
 
 GENERATED_PATH = FRONTEND_SRC / "test" / "queueAnswers.json"
@@ -113,6 +114,7 @@ def stated_scorer(task: str) -> object:
             image_paths: list,
             labeled: list,
             predictor: GenericPredictor,
+            detections: Detections | None,
         ) -> list:
             return sorted(
                 ((p, SCORES[logical_image_name(p)]) for p in image_paths),
@@ -157,12 +159,18 @@ def produce() -> dict[str, JsonValue]:
             image_paths: list,
             labeled: list,
             predictor: GenericPredictor,
+            detections: Detections | None,
         ) -> list:
             gate.pause()
-            return self.scorer.score(image_paths, labeled, predictor)
+            return self.scorer.score(
+                image_paths, labeled, predictor, detections
+            )
 
-    def held(block: ScorerSpec, task: str) -> al_scorer.BaseScorer:
-        return Held(resolve(block, task))
+    def held(block: ScorerSpec, task: str) -> al_scorer.ResolvedScorer:
+        resolved = resolve(block, task)
+        return al_scorer.ResolvedScorer(
+            Held(resolved.scorer), resolved.reads_detections
+        )
 
     with scratch_session() as (workspace, client):
         valley = named_project(workspace / "valley", "valley")
@@ -203,7 +211,13 @@ def produce() -> dict[str, JsonValue]:
 
         served: dict[str, JsonValue] = {}
         with pytest.MonkeyPatch.context() as patch:
-            patch.setitem(al_scorer.SCORER_REGISTRY, TYPED, typed_scorer)
+            patch.setitem(
+                al_scorer.SCORER_REGISTRY,
+                TYPED,
+                al_scorer.RegisteredScorer(
+                    typed_scorer, reads_detections=True
+                ),
+            )
             served["typed_scorers"] = answered(client, "list_scorers", 200)
             served["refused_launch"] = answered(
                 client,
@@ -225,7 +239,11 @@ def produce() -> dict[str, JsonValue]:
 
         with pytest.MonkeyPatch.context() as patch:
             patch.setitem(
-                al_scorer.SCORER_REGISTRY, STATED_SCORER, stated_scorer
+                al_scorer.SCORER_REGISTRY,
+                STATED_SCORER,
+                al_scorer.RegisteredScorer(
+                    stated_scorer, reads_detections=False
+                ),
             )
             served["stated_scorers"] = answered(client, "list_scorers", 200)
             patch.setattr(al_scorer, "resolve_scorer", held)

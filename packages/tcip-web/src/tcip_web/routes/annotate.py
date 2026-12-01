@@ -573,12 +573,17 @@ def find(payload: FindPayload) -> FindAnswer:
 
 
 class LaunchPriorityQueuePayload(BaseModel):
-    """A review-queue launch over the selected capture: the checkpoint, scorer, budget, reason."""
+    """A review-queue launch over the selected capture: checkpoint, scorer, budget, reason, floor.
+
+    ``conf`` is the least confidence a detection keeps for the ranking, omitted as ``None``
+    (``feedback_tools.prioritize_review_queue``'s ``conf``).
+    """
 
     checkpoint_path: str
     scorer: ScorerSpec
     budget: int
     rationale: str
+    conf: float | None = None
 
 
 @router.get("/scorers")
@@ -626,6 +631,7 @@ def _pq_worker(
             scorer=payload.scorer,
             budget=payload.budget,
             rationale=payload.rationale,
+            conf=payload.conf,
             subject=job.subject,
         )
         if isinstance(result, ReviewQueue):

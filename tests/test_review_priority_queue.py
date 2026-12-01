@@ -50,7 +50,10 @@ def select(client: TestClient, root: Path, subject: str | None) -> dict:
 
 
 def stub_scorer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Have every scorer block build a scorer ranking the candidates in reverse name order."""
+    """Have every scorer block build a scorer ranking the candidates in reverse name order.
+
+    The scorer reads no detection.
+    """
     from types import SimpleNamespace
 
     import tcip_mcp.pipelines.active_learning.scorer as al_scorer
@@ -58,10 +61,13 @@ def stub_scorer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         al_scorer,
         "resolve_scorer",
-        lambda block, task: SimpleNamespace(
-            score=lambda sources, labeled, predictor: [
-                (s, float(i)) for i, s in enumerate(sources)
-            ][::-1]
+        lambda block, task: al_scorer.ResolvedScorer(
+            SimpleNamespace(
+                score=lambda sources, labeled, predictor, detections: [
+                    (s, float(i)) for i, s in enumerate(sources)
+                ][::-1]
+            ),
+            reads_detections=False,
         ),
     )
 
@@ -176,7 +182,11 @@ def test_launch_refuses_a_scorer_block_its_factory_s_types_refuse_registering_no
     from tests._verified_checkpoint_fixtures import registered_checkpoint
     from tools.generate_queue_fixture import TYPED, typed_scorer
 
-    monkeypatch.setitem(al_scorer.SCORER_REGISTRY, TYPED, typed_scorer)
+    monkeypatch.setitem(
+        al_scorer.SCORER_REGISTRY,
+        TYPED,
+        al_scorer.RegisteredScorer(typed_scorer, reads_detections=True),
+    )
     ckpt = registered_checkpoint(opened_project)
     select(opened_client, opened_project, "bud")
     stated = {"flag": False, "weights": [1, 2.5], "cap": 0.5}
@@ -264,7 +274,7 @@ def test_job_completes_and_carries_the_tool_s_own_queue_and_the_capture_it_ranke
         project: Path,
         checkpoint_path: Path,
         images_dir: Path,
-        **kwargs: ScorerSpec | int | str | None,
+        **kwargs: ScorerSpec | int | str | float | None,
     ) -> ReviewQueue | dict[str, str]:
         calls.append(
             {
@@ -320,16 +330,18 @@ def test_job_completes_and_carries_the_tool_s_own_queue_and_the_capture_it_ranke
         scorer=ScorerSpec.model_validate(QUEUE["scorer"]),
         budget=QUEUE["budget"],
         rationale=QUEUE["rationale"],
+        conf=None,
         subject="bud",
     )
     assert ranked == pydantic_core.to_jsonable_python(tool_answer)
 
-    # The route hands over the open project and the selected capture and its subject.
+    # The route hands over the open project and the selected capture and its subject, and a
+    # launch stating no conf hands over none.
     route_call = calls[0]
     assert (
         Path(route_call["project"]).resolve() == Path(opened_project).resolve()
     )
-    assert route_call["subject"] == "bud"
+    assert (route_call["subject"], route_call["conf"]) == ("bud", None)
     assert route_call["images_dir"] == images
     assert (
         route_call["scorer"].model_dump(),
@@ -367,8 +379,58 @@ def test_job_fails_on_the_ranking_s_own_refusal(
         scorer=ScorerSpec(name="diversity"),
         budget=QUEUE["budget"],
         rationale=QUEUE["rationale"],
+        conf=None,
     )
     assert isinstance(refusal, dict), refusal
     failed = Failed.model_validate(body["state"])
     assert failed.error == refusal["error"]
     assert "no image finished" in failed.error
+
+
+def test_the_tool_and_the_job_rank_a_detector_at_one_floor_alike(
+    opened_client: TestClient, opened_project: Path
+) -> None:
+    """The tool and a completed job answer one ranking and one execution record.
+
+    Over the same detector checkpoint, capture, scorer and floor, the job launched through the
+    route ranks under ``conf`` as the tool does: the job's ``ranked`` is the tool's answer, its
+    execution record stating that floor among it.
+    """
+    import pydantic_core
+
+    from tcip_mcp.pipelines.active_learning import ScorerSpec
+    from tcip_mcp.tools.feedback_tools import prioritize_review_queue
+    from tests._verified_checkpoint_fixtures import registered_checkpoint
+    from tests.scorer_models import BRIGHTNESS, scorer_model_source
+
+    images = image_dir(opened_project, DATE)
+    for brightness, size in (("bright", (64, 50)), ("mid", (64, 100))):
+        level = BRIGHTNESS[brightness]
+        write_image(images / f"{brightness}.png", size, (level, level, level))
+    ckpt = registered_checkpoint(
+        opened_project,
+        model_source=scorer_model_source("build_known_scores", "detection"),
+    )
+    select(opened_client, opened_project, None)
+    queue = {**QUEUE, "conf": 0.1}
+
+    resp = opened_client.post(
+        "/api/annotate/queue/launch", json={"checkpoint_path": ckpt, **queue}
+    )
+    assert resp.status_code == 200, resp.text
+    body = ended(opened_client, resp.json()["job_id"])
+
+    tool_answer = prioritize_review_queue(
+        opened_project,
+        ckpt,
+        str(images),
+        scorer=ScorerSpec.model_validate(QUEUE["scorer"]),
+        budget=QUEUE["budget"],
+        rationale=QUEUE["rationale"],
+        conf=0.1,
+    )
+    ranked = QueueRanked.model_validate(body["state"]).ranked
+    assert ranked.execution is not None and ranked.execution.conf == 0.1
+    assert pydantic_core.to_jsonable_python(
+        ranked
+    ) == pydantic_core.to_jsonable_python(tool_answer)

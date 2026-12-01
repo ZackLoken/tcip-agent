@@ -149,7 +149,9 @@ def test_a_document_scope_recording_no_attributes_is_refused_naming_them() -> (
 
 
 class _NotAScorer:
-    """A class no scorer block may build."""
+    """A class no scorer block may build, though it states whether it reads detections."""
+
+    reads_detections = False
 
     def __init__(self, task: str) -> None:
         self.task = task
@@ -160,6 +162,9 @@ def make_uncertainty_scorer(task: str) -> object:
     from tcip_mcp.pipelines.active_learning.scorer import UncertaintyScorer
 
     return UncertaintyScorer(task)
+
+
+make_uncertainty_scorer.reads_detections = True
 
 
 def make_proposer() -> object:
@@ -191,7 +196,8 @@ def test_a_dotted_scorer_factory_building_a_scorer_is_admitted() -> None:
         ScorerSpec(name=f"{__name__}:make_uncertainty_scorer"), "detection"
     )
 
-    assert isinstance(built, UncertaintyScorer)
+    assert isinstance(built.scorer, UncertaintyScorer)
+    assert built.reads_detections is True
 
 
 def test_a_dotted_scorer_factory_building_anything_else_is_refused_naming_it() -> (

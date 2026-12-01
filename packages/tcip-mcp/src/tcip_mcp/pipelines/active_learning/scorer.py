@@ -1,17 +1,18 @@
 """Active learning scorers: rank unlabeled images by informativeness.
 
 Scorers resolve from a scorer block through a small dict registry of factories taking the task
-and the block's values as keywords (``resolve_scorer``), extensible with ``register_scorer``,
-composing a new acquisition function (e.g. margin, least-confidence); the registered ones and
-the values each takes are ``active_learning.scorer_catalog``'s.
+and the block's values as keywords (``resolve_scorer``), each registered beside whether the
+scorers it builds read a detector pass's detections, extensible with ``register_scorer``,
+composing a new acquisition function (e.g. margin, least-confidence); the registered ones, the
+values each takes and whether each reads detections are ``active_learning.scorer_catalog``'s.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from statistics import fmean
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 import torch
@@ -28,6 +29,12 @@ if TYPE_CHECKING:
     from tcip_mcp.pipelines.active_learning import ScorerSpec
     from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.inference.generic_predictor import GenericPredictor
+    from tcip_mcp.pipelines.inference.passes import DetectionPass, HeadPass
+
+type Detections = Callable[
+    [list[Path | BandGroupRef]], Sequence[DetectionPass | HeadPass]
+]
+"""A prepared detector pass's prediction: one result per image handed, in the order handed."""
 
 
 class BaseScorer(ABC):
@@ -39,13 +46,16 @@ class BaseScorer(ABC):
         image_paths: list[Path | BandGroupRef],
         labeled: list[Path | BandGroupRef],
         predictor: GenericPredictor,
+        detections: Detections | None,
     ) -> list[tuple[Path | BandGroupRef, float]]:
         """Return (path, score) pairs of ``image_paths`` sorted descending, most valuable first.
 
         ``labeled`` are the images of the candidates' capture already finished, which a scorer
         measuring the candidates against what is labeled reads. Each image is read through the
         loaded checkpoint ``predictor``: its model, its device and its ``in_chans`` travel
-        together.
+        together. ``detections`` is the prediction of a detector pass prepared at a stated floor
+        over that same predictor, for a scorer registered as reading detections over a detector,
+        else ``None``.
         """
         ...
 
@@ -53,7 +63,7 @@ class BaseScorer(ABC):
 class UncertaintyScorer(BaseScorer):
     """Score by prediction uncertainty.
 
-    For detection: uses mean confidence of top-scoring detections.
+    For detection: one minus the mean score of a pass's detections.
     For any other model: uses the entropy of its heads' class probabilities.
     """
 
@@ -67,51 +77,71 @@ class UncertaintyScorer(BaseScorer):
         image_paths: list[Path | BandGroupRef],
         labeled: list[Path | BandGroupRef],
         predictor: GenericPredictor,
+        detections: Detections | None,
     ) -> list[tuple[Path | BandGroupRef, float]]:
         """Return (path, uncertainty) pairs sorted descending; ``labeled`` is not read.
 
-        A detector's uncertainty is one minus its mean detection score, 0.0 for no detection.
-        Any other model's is the mean over its heads of each head's entropy over the class axis
-        of its class probabilities (``eval_output.class_probabilities``), averaged over its
-        samples and pixels. Raises ``ValueError`` for an output carrying no class probabilities,
-        and propagates ``class_probabilities``' refusal.
+        A detector's uncertainty is one minus the mean score of the detections ``detections``
+        answers for its frame, 0.0 for a frame with none; a detector handed no ``detections``
+        refuses (``ValueError``). Any other model's is the mean over its heads of each head's
+        entropy over the class axis of its class probabilities
+        (``eval_output.class_probabilities``), averaged over its samples and pixels. Raises
+        ``ValueError`` for an output carrying no class probabilities, and propagates
+        ``class_probabilities``' refusal.
         """
+        if self.task in DETECTOR_TASKS:
+            if detections is None:
+                raise ValueError(
+                    f"the uncertainty scorer ranks a {self.task} model by the detections of a "
+                    "pass at a stated floor, and was handed none: state conf, the least "
+                    "confidence a detection keeps for this ranking."
+                )
+            scored = [
+                (path, detection_uncertainty(cast("DetectionPass", result)))
+                for path, result in zip(
+                    image_paths, detections(image_paths), strict=True
+                )
+            ]
+            scored.sort(key=lambda x: x[1], reverse=True)
+            return scored
+
         model = predictor.model
         model.eval()
-        scored: list[tuple[Path | BandGroupRef, float]] = []
+        scored = []
 
         for path in image_paths:
-            tensor = predictor.model_input(path)[0].unsqueeze(0)
-
-            if self.task in DETECTOR_TASKS:
-                outputs = model([tensor[0]])
-                if isinstance(outputs, list):
-                    outputs = outputs[0]
-                scores = outputs["scores"]
-                # A frame with no detections holds no ambiguous decision, so it ranks lowest.
-                uncertainty = (
-                    1.0 - scores.mean().item() if len(scores) else 0.0
+            outputs = model(predictor.model_input(path)[0].unsqueeze(0))
+            probabilities = class_probabilities(
+                outputs if isinstance(outputs, dict) else {}
+            )
+            if not probabilities:
+                raise ValueError(
+                    f"the uncertainty scorer cannot score a {self.task} model: no head of "
+                    f"its output carries class probabilities under {PROBABILITIES!r} to "
+                    "take an entropy of."
                 )
-            else:
-                outputs = model(tensor)
-                probabilities = class_probabilities(
-                    outputs if isinstance(outputs, dict) else {}
+            scored.append(
+                (
+                    path,
+                    fmean(
+                        Categorical(probs=p).entropy().mean().item()
+                        for p in probabilities
+                    ),
                 )
-                if not probabilities:
-                    raise ValueError(
-                        f"the uncertainty scorer cannot score a {self.task} model: no head of "
-                        f"its output carries class probabilities under {PROBABILITIES!r} to "
-                        "take an entropy of."
-                    )
-                uncertainty = fmean(
-                    Categorical(probs=p).entropy().mean().item()
-                    for p in probabilities
-                )
-
-            scored.append((path, uncertainty))
+            )
 
         scored.sort(key=lambda x: x[1], reverse=True)
         return scored
+
+
+def detection_uncertainty(result: DetectionPass) -> float:
+    """Return one minus the mean score of ``result``'s detections, 0.0 for a frame with none.
+
+    A frame with no detection holds no ambiguous decision, so it ranks lowest.
+    """
+    if not result.detections:
+        return 0.0
+    return 1.0 - fmean(d.score for d in result.detections)
 
 
 class DiversityScorer(BaseScorer):
@@ -143,11 +173,12 @@ class DiversityScorer(BaseScorer):
         image_paths: list[Path | BandGroupRef],
         labeled: list[Path | BandGroupRef],
         predictor: GenericPredictor,
+        detections: Detections | None,
     ) -> list[tuple[Path | BandGroupRef, float]]:
         """Return (path, cosine distance to the nearest labeled image) pairs, descending.
 
-        Raises ``ValueError`` when ``labeled`` is empty, and ``RuntimeError`` for a model exposing
-        no ``backbone``.
+        ``detections`` is not read. Raises ``ValueError`` when ``labeled`` is empty, and
+        ``RuntimeError`` for a model exposing no ``backbone``.
         """
         if not labeled:
             raise ValueError(
@@ -195,13 +226,15 @@ class CombinedScorer(BaseScorer):
         image_paths: list[Path | BandGroupRef],
         labeled: list[Path | BandGroupRef],
         predictor: GenericPredictor,
+        detections: Detections | None,
     ) -> list[tuple[Path | BandGroupRef, float]]:
         """Return (path, weighted sum of the normalized scores) pairs sorted descending.
 
         Each term is min-max scaled (``sklearn.preprocessing.minmax_scale``, a constant term
         scaling to zeros). The diversity term measures against ``labeled``
-        (:meth:`DiversityScorer.score`, whose refusals propagate). The two rankings are joined by
-        each candidate's file (:func:`source_path_of`).
+        (:meth:`DiversityScorer.score`, whose refusals propagate); the uncertainty term reads
+        ``detections`` (:meth:`UncertaintyScorer.score`). The two rankings are joined by each
+        candidate's file (:func:`source_path_of`).
         """
         from sklearn.preprocessing import minmax_scale
 
@@ -213,8 +246,12 @@ class CombinedScorer(BaseScorer):
             d = {source_path_of(p): s for p, s in scored}
             return dict(zip(d, minmax_scale(list(d.values())), strict=True))
 
-        div_norm = _normalize(self.div.score(image_paths, labeled, predictor))
-        unc_norm = _normalize(self.unc.score(image_paths, labeled, predictor))
+        div_norm = _normalize(
+            self.div.score(image_paths, labeled, predictor, detections)
+        )
+        unc_norm = _normalize(
+            self.unc.score(image_paths, labeled, predictor, detections)
+        )
 
         combined = []
         for p in image_paths:
@@ -229,48 +266,90 @@ class CombinedScorer(BaseScorer):
 TASK_PARAMETER = "task"
 """The keyword a scorer factory is handed the checkpoint's task under (:func:`resolve_scorer`)."""
 
-SCORER_REGISTRY: dict[str, Callable[..., BaseScorer]] = {
-    "uncertainty": UncertaintyScorer,
-    "diversity": lambda task: DiversityScorer(),
-    "combined": CombinedScorer,
+READS_DETECTIONS = "reads_detections"
+"""The attribute a dotted scorer factory states whether its scorers read detections under, and
+:func:`register_scorer`'s keyword for the same."""
+
+
+class RegisteredScorer(NamedTuple):
+    """A registered scorer: its factory and whether the scorers it builds read detections.
+
+    ``factory`` takes the task under :data:`TASK_PARAMETER` and a block's values as keywords;
+    ``reads_detections`` is whether its scorers read the ``detections`` of a detector pass.
+    """
+
+    factory: Callable[..., object]
+    reads_detections: bool
+
+
+class ResolvedScorer(NamedTuple):
+    """A scorer a block built, beside whether it reads the ``detections`` of a detector pass."""
+
+    scorer: BaseScorer
+    reads_detections: bool
+
+
+SCORER_REGISTRY: dict[str, RegisteredScorer] = {
+    "uncertainty": RegisteredScorer(UncertaintyScorer, reads_detections=True),
+    "diversity": RegisteredScorer(
+        lambda task: DiversityScorer(), reads_detections=False
+    ),
+    "combined": RegisteredScorer(CombinedScorer, reads_detections=True),
 }
-"""Each scorer a block may name, as its factory taking the task and the block's values."""
+"""Each scorer a block may name, as its factory beside whether its scorers read detections."""
 
 
-def register_scorer(name: str, factory: Callable[..., BaseScorer]) -> None:
+def register_scorer(
+    name: str, factory: Callable[..., BaseScorer], *, reads_detections: bool
+) -> None:
     """Register an acquisition-function scorer's factory under ``name``.
 
     The factory takes the task under :data:`TASK_PARAMETER` and the block's values as keywords;
-    a scorer block naming ``name`` resolves to it. Its values model is read first
+    a scorer block naming ``name`` resolves to it. ``reads_detections`` is whether the scorers it
+    builds read the ``detections`` of a detector pass. Its values model is read first
     (:func:`~tcip_mcp.pipelines.active_learning.values_model`), whose refusal of a factory naming
     no :data:`TASK_PARAMETER` propagates.
     """
     from tcip_mcp.pipelines.active_learning import values_model
 
     values_model(factory)
-    SCORER_REGISTRY[name] = factory
+    SCORER_REGISTRY[name] = RegisteredScorer(factory, reads_detections)
 
 
-def resolve_scorer(block: ScorerSpec, task: str) -> BaseScorer:
+def resolve_scorer(block: ScorerSpec, task: str) -> ResolvedScorer:
     """Build the scorer ``block`` names for ``task`` from the block's own values.
 
     The factory is the one registered under ``block.name``, or the dotted ``module:factory`` it
     names (:func:`~tcip_mcp.pipelines.model_build.resolve_named`, whose refusals propagate), and
     is called with the block's values (``ScorerSpec.model_extra``) and ``task`` under
-    :data:`TASK_PARAMETER`, all as keywords. The call refuses (``TypeError``) a value the factory
-    requires that the block leaves unstated, one the block states that the factory does not take,
-    a factory taking no :data:`TASK_PARAMETER`, and a block stating one, naming each; a factory
-    that builds anything but a :class:`BaseScorer` refuses (``TypeError``) naming ``block.name``.
+    :data:`TASK_PARAMETER`, all as keywords. Whether it reads detections is the registry's, or
+    the dotted factory's own :data:`READS_DETECTIONS` attribute; a dotted factory stating no
+    boolean there refuses (``TypeError``) naming it. The call refuses (``TypeError``) a value the
+    factory requires that the block leaves unstated, one the block states that the factory does
+    not take, a factory taking no :data:`TASK_PARAMETER`, and a block stating one, naming each; a
+    factory that builds anything but a :class:`BaseScorer` refuses (``TypeError``) naming
+    ``block.name``.
     """
     from tcip_mcp.pipelines.model_build import resolve_named
 
     target = resolve_named(
         block.name, SCORER_REGISTRY, kind="scorer", register="register_scorer"
     )
-    scorer = target(**(block.model_extra or {}), **{TASK_PARAMETER: task})
+    if not isinstance(target, RegisteredScorer):
+        reads = getattr(target, READS_DETECTIONS, None)
+        if not isinstance(reads, bool):
+            raise TypeError(
+                f"scorer {block.name!r} states no {READS_DETECTIONS}: a dotted scorer factory "
+                f"states whether its scorers read a detector pass's detections as its "
+                f"{READS_DETECTIONS} attribute, True or False."
+            )
+        target = RegisteredScorer(target, reads)
+    scorer = target.factory(
+        **(block.model_extra or {}), **{TASK_PARAMETER: task}
+    )
     if not isinstance(scorer, BaseScorer):
         raise TypeError(
             f"scorer {block.name!r} built a {type(scorer).__name__}, not a BaseScorer: a "
             "scorer factory returns the BaseScorer it builds."
         )
-    return scorer
+    return ResolvedScorer(scorer, target.reads_detections)

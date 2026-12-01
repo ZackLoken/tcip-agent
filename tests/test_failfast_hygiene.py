@@ -51,7 +51,7 @@ def test_uncertainty_scorer_averages_over_heads(tmp_path: Path) -> None:
 
     predictor = predictor_for(tmp_path, "build_two_head", "classification")
     scored = UncertaintyScorer(task="classification").score(
-        [img], [], predictor
+        [img], [], predictor, None
     )
     p = math.exp(2) / (1 + math.exp(2))
     expected = (

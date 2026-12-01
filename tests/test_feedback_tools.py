@@ -15,10 +15,12 @@ from tcip_mcp.pipelines.data.selection import REFERENCE_SIDES
 from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, compose
 from tcip_mcp.tools.feedback_tools import ReviewQueue, prioritize_review_queue
 from tests._training_values import COMBINED_SCORER, RATIONALE, drawn_split
+from tests._verified_checkpoint_fixtures import SAMPLE_CONF
 
 if TYPE_CHECKING:
     import pytest
 
+    from tcip_mcp.pipelines.active_learning.scorer import Detections
     from tcip_mcp.pipelines.data.selection import Selection
     from tcip_mcp.pipelines.execution import Execution
     from tcip_mcp.pipelines.image_utils import BandGroupRef
@@ -28,8 +30,15 @@ if TYPE_CHECKING:
     from tcip_mcp.pipelines.inference.passes import DetectionPass, HeadPass
 
 DATE = "2026-03-04"
-QUEUE = {"scorer": COMBINED_SCORER, "budget": 50, "rationale": RATIONALE}
-"""What a test's review queue states: its scorer block, its budget and their reason."""
+QUEUE = {
+    "scorer": COMBINED_SCORER,
+    "budget": 50,
+    "rationale": RATIONALE,
+    "conf": None,
+}
+"""What a test's review queue states: its scorer block, its budget, their reason and no floor."""
+FLOOR = {**QUEUE, "conf": SAMPLE_CONF}
+""":data:`QUEUE` at the sample floor, which a detector ranked by its scorer states."""
 BAND = {"low": 0.3, "high": 0.8, "rationale": RATIONALE}
 """The needs-review band a test's triage states, with its reason."""
 REGRESSED = compose([{PREDICTION_KEY["regression"]: [0.42]}])
@@ -43,11 +52,17 @@ def dotted_uncertainty(task: str) -> object:
     return UncertaintyScorer(task)
 
 
+dotted_uncertainty.reads_detections = True
+
+
 def renamed_task(kind: str) -> object:
     """Build an uncertainty scorer for ``kind``, a dotted factory naming its task otherwise."""
     from tcip_mcp.pipelines.active_learning.scorer import UncertaintyScorer
 
     return UncertaintyScorer(kind)
+
+
+renamed_task.reads_detections = True
 
 
 class SampleOptions(BaseModel):
@@ -111,7 +126,7 @@ def test_prioritize_review_queue_skips_the_images_marked_finished(
         checkpoint_path=ckpt,
         images_dir=str(images),
         subject="bud",
-        **QUEUE,
+        **FLOOR,
     )
     assert isinstance(r, ReviewQueue), r
     assert r.reviewed_skipped == 2
@@ -132,14 +147,18 @@ def test_the_review_queue_hands_the_scorer_the_images_marked_finished_as_labeled
     ckpt = registered_checkpoint(tmp_path)
     handed: list[tuple[list, list]] = []
 
-    def score(sources: list, labeled: list, predictor: object) -> list:
+    def score(
+        sources: list, labeled: list, predictor: object, detections: object
+    ) -> list:
         handed.append((sources, labeled))
         return [(s, 1.0) for s in sources]
 
     monkeypatch.setattr(
         al_scorer,
         "resolve_scorer",
-        lambda block, task: SimpleNamespace(score=score),
+        lambda block, task: al_scorer.ResolvedScorer(
+            SimpleNamespace(score=score), reads_detections=False
+        ),
     )
 
     r = prioritize_review_queue(
@@ -446,7 +465,7 @@ def test_a_scorer_block_states_every_value_its_factory_requires_and_nothing_else
             ),
             "detection",
         )
-    built = resolve_scorer(COMBINED_SCORER, "detection")
+    built = resolve_scorer(COMBINED_SCORER, "detection").scorer
     assert isinstance(built, CombinedScorer)
     assert (built.uw, built.dw) == (0.6, 0.4)
 
@@ -473,15 +492,17 @@ def test_the_scorer_catalog_lists_each_factory_s_own_parameters(
     monkeypatch.setattr(
         al_scorer, "SCORER_REGISTRY", dict(al_scorer.SCORER_REGISTRY)
     )
-    al_scorer.register_scorer("weighted", weighted)
-    al_scorer.register_scorer("nested", nested_scorer)
+    al_scorer.register_scorer("weighted", weighted, reads_detections=True)
+    al_scorer.register_scorer("nested", nested_scorer, reads_detections=True)
 
     catalog = {e.name: e.values_schema for e in scorer_catalog().scorers}
     assert set(catalog) == set(al_scorer.SCORER_REGISTRY)
-    for name, factory in al_scorer.SCORER_REGISTRY.items():
+    for name, registered in al_scorer.SCORER_REGISTRY.items():
         signature = {
             n: p
-            for n, p in inspect.signature(factory).parameters.items()
+            for n, p in inspect.signature(
+                registered.factory
+            ).parameters.items()
             if n not in ("self", al_scorer.TASK_PARAMETER)
         }
         schema = catalog[name]
@@ -512,7 +533,7 @@ def test_a_registered_factory_is_handed_its_validated_values_and_the_block_keeps
     monkeypatch.setattr(
         al_scorer, "SCORER_REGISTRY", dict(al_scorer.SCORER_REGISTRY)
     )
-    al_scorer.register_scorer("nested", nested_scorer)
+    al_scorer.register_scorer("nested", nested_scorer, reads_detections=True)
     stated = {"name": "nested", "options": {"size": 2}}
     block = ScorerSpec.model_validate(stated)
 
@@ -538,7 +559,9 @@ def test_registering_a_scorer_factory_that_takes_no_task_is_refused_naming_it(
     )
 
     try:
-        al_scorer.register_scorer("renamed", renamed_task)
+        al_scorer.register_scorer(
+            "renamed", renamed_task, reads_detections=True
+        )
         refusal = ""
     except TypeError as exc:
         refusal = str(exc)
@@ -625,7 +648,7 @@ def _bound_checkpoint(
 
 
 def _stub_scorer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub the scorer to score each candidate 1.0, in the order handed."""
+    """Stub the scorer to score each candidate 1.0, in the order handed, reading no detection."""
     import tcip_mcp.pipelines.active_learning.scorer as al_scorer
 
     class _Scorer:
@@ -634,11 +657,16 @@ def _stub_scorer(monkeypatch: pytest.MonkeyPatch) -> None:
             sources: list[str],
             labeled: list[str],
             predictor: GenericPredictor,
+            detections: Detections | None,
         ) -> list[tuple[str, float]]:
             return [(s, 1.0) for s in sources]
 
     monkeypatch.setattr(
-        al_scorer, "resolve_scorer", lambda block, task: _Scorer()
+        al_scorer,
+        "resolve_scorer",
+        lambda block, task: al_scorer.ResolvedScorer(
+            _Scorer(), reads_detections=False
+        ),
     )
 
 
@@ -753,7 +781,8 @@ def test_the_review_queue_scores_candidates_at_the_checkpoints_own_read_width(
 ) -> None:
     """The review queue scores each three-band candidate under a one-channel checkpoint.
 
-    The combined scorer reads the candidates and the one image marked finished at that width.
+    The combined scorer reads the candidates and the one image marked finished at that width, at
+    the sample floor.
     """
     from tests._chain_fixtures import BUILT_DETECTOR
     from tests._producer_fixtures import (
@@ -779,7 +808,7 @@ def test_the_review_queue_scores_candidates_at_the_checkpoints_own_read_width(
         checkpoint_path=ckpt,
         images_dir=str(images),
         subject="bud",
-        **QUEUE,
+        **FLOOR,
     )
 
     assert isinstance(r, ReviewQueue), r
@@ -844,6 +873,7 @@ def test_the_queue_operation_reads_the_locations_its_arrival_established(
         scorer=COMBINED_SCORER,
         budget=5,
         rationale=RATIONALE,
+        conf=None,
         subject=None,
     )
 
@@ -1009,10 +1039,11 @@ def test_prioritize_review_queue_signature_drops_the_triage_only_parameters() ->
 def test_the_review_queue_takes_its_scorer_budget_and_reason_with_no_default() -> (
     None
 ):
-    """The review queue takes its scorer, budget and reason with no default.
+    """The review queue takes its scorer, budget, reason and floor with no default.
 
-    ``prioritize_review_queue`` and ``ranked_review_queue`` give ``scorer``, ``budget`` and
-    ``rationale`` no default, and the web payload requires all three.
+    ``prioritize_review_queue`` and ``ranked_review_queue`` give ``scorer``, ``budget``,
+    ``rationale`` and ``conf`` no default; the web payload requires the first three and takes a
+    ``conf`` it may omit as ``None``.
     """
     import inspect
 
@@ -1021,7 +1052,7 @@ def test_the_review_queue_takes_its_scorer_budget_and_reason_with_no_default() -
 
     for door in (prioritize_review_queue, ranked_review_queue):
         params = inspect.signature(door).parameters
-        for name in ("scorer", "budget", "rationale"):
+        for name in ("scorer", "budget", "rationale", "conf"):
             assert params[name].default is inspect.Parameter.empty, (
                 door,
                 name,
@@ -1030,6 +1061,10 @@ def test_the_review_queue_takes_its_scorer_budget_and_reason_with_no_default() -
     assert all(
         fields[name].is_required()
         for name in ("scorer", "budget", "rationale")
+    )
+    assert (fields["conf"].is_required(), fields["conf"].default) == (
+        False,
+        None,
     )
 
 

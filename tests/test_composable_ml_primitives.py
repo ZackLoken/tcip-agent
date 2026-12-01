@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from torch.optim import Optimizer
 
+    from tcip_mcp.pipelines.active_learning.scorer import Detections
     from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.inference.generic_predictor import GenericPredictor
 
@@ -214,6 +215,7 @@ class TestActiveLearningScoringLogic:
                 image_paths: list[Path | BandGroupRef],
                 labeled: list[Path | BandGroupRef],
                 predictor: GenericPredictor | None,
+                detections: Detections | None,
             ) -> list[tuple[Path | BandGroupRef, float]]:
                 """Return each candidate at its stem's table score, descending."""
                 by_stem = {"cap": 1.0, "plain": 0.0}
@@ -228,7 +230,7 @@ class TestActiveLearningScoringLogic:
         )
         scorer.unc = _Fixed()
         scorer.div = _Fixed()
-        ranked = scorer.score(candidates, [], predictor=None)
+        ranked = scorer.score(candidates, [], predictor=None, detections=None)
         assert [(stem_of(p), s) for p, s in ranked] == [
             ("cap", 2.0),
             ("plain", 0.0),

@@ -36,22 +36,23 @@ def test_a_checkpoint_without_kind_predicts_and_ranks(tmp_path: Path) -> None:
             table_images(tmp_path / "unlabeled")["images_dir"]
         ).values()
     )
-    result = predictor.predict(
-        images[0],
-        execution_record(
-            checkpoint,
-            Stated(
-                conf=SAMPLE_CONF, rationale="a sample reason the test states"
-            ),
-            None,
-            None,
-        ),
+    execution = execution_record(
+        checkpoint,
+        Stated(conf=SAMPLE_CONF, rationale="a sample reason the test states"),
+        None,
+        None,
     )
+    result = predictor.predict(images[0], execution)
     assert len(result.detections) <= result.cap
 
     ranked = resolve_scorer(
         ScorerSpec(name="uncertainty"), checkpoint.task
-    ).score(images, [], predictor)
+    ).scorer.score(
+        images,
+        [],
+        predictor,
+        lambda paths: predictor.predict_batch(paths, execution),
+    )
     assert sorted(str(path) for path, _score in ranked) == sorted(
         str(path) for path in images
     )

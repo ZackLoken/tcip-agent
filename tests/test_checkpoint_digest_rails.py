@@ -302,8 +302,11 @@ def test_review_priority_route_worker_completes_the_job_with_a_registered_checkp
     monkeypatch.setattr(
         al_scorer,
         "resolve_scorer",
-        lambda block, task: SimpleNamespace(
-            score=lambda sources, labeled, predictor: []
+        lambda block, task: al_scorer.ResolvedScorer(
+            SimpleNamespace(
+                score=lambda sources, labeled, predictor, detections: []
+            ),
+            reads_detections=False,
         ),
     )
 

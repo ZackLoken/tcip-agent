@@ -245,6 +245,7 @@ def test_ranking_a_review_queue_leaves_no_line(
         scorer=COMBINED_SCORER,
         budget=50,
         rationale=RATIONALE,
+        conf=None,
     )
 
     assert isinstance(result, ReviewQueue), result

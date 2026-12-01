@@ -25,25 +25,56 @@ if TYPE_CHECKING:
     )
 
 
-class EmptyThenLowDetector(torch.nn.Module):
-    """A detector answering no box on its first call and boxes scored 0.3 and 0.4 after."""
+KNOWN_SCORES = {"bright": (0.9, 0.6, 0.2), "mid": (0.5, 0.3), "dark": ()}
+"""The scores :class:`KnownScoresDetector` offers a frame, by its brightness, sample values."""
+
+BRIGHTNESS = {"bright": 230, "mid": 120, "dark": 10}
+"""The gray level of a frame of each brightness :data:`KNOWN_SCORES` keys, sample values."""
+
+LEFT_KNOBS = {"score_thresh": 0.95, "detections_per_img": 1}
+"""The knobs :class:`KnownScoresDetector`'s builder leaves set, sample values a forward of its
+own would keep at most one detection scoring 0.95 or more under."""
+
+
+class KnownScoresDetector(torch.nn.Module):
+    """A detector offering each frame the :data:`KNOWN_SCORES` of its brightness.
+
+    A frame whose mean is nearest a gray level of :data:`BRIGHTNESS` is offered that brightness's
+    scores, each on its own two-pixel box at the frame's corner, labeled 1; its eval output keeps
+    those scoring at least ``score_thresh``, at most ``detections_per_img``, highest first, both
+    knobs left as :data:`LEFT_KNOBS` states. Its ``backbone`` hands the input on.
+    """
 
     def __init__(self) -> None:
         super().__init__()
-        self._n = 0
+        self.backbone = torch.nn.Identity()
+        self.score_thresh = LEFT_KNOBS["score_thresh"]
+        self.detections_per_img = LEFT_KNOBS["detections_per_img"]
 
     def forward(
         self, imgs: list[torch.Tensor]
     ) -> list[dict[str, torch.Tensor]]:
-        self._n += 1
-        scores = torch.tensor([]) if self._n == 1 else torch.tensor([0.3, 0.4])
-        return [
-            {
-                "scores": scores,
-                "boxes": torch.zeros((len(scores), 4)),
-                "labels": torch.zeros((len(scores),), dtype=torch.int64),
-            }
-        ]
+        outputs = []
+        for img in imgs:
+            level = float(img.mean()) * 255
+            brightness = min(
+                BRIGHTNESS, key=lambda b: abs(BRIGHTNESS[b] - level)
+            )
+            offered = sorted(KNOWN_SCORES[brightness], reverse=True)
+            kept = [s for s in offered if s >= self.score_thresh][
+                : self.detections_per_img
+            ]
+            outputs.append(
+                {
+                    "scores": torch.tensor(kept, dtype=torch.float32),
+                    "boxes": torch.tensor(
+                        [[k, k, k + 2, k + 2] for k in range(len(kept))],
+                        dtype=torch.float32,
+                    ).reshape(-1, 4),
+                    "labels": torch.ones((len(kept),), dtype=torch.int64),
+                }
+            )
+        return outputs
 
 
 def _composed_classification(
@@ -153,7 +184,12 @@ class PassThroughBackbone(torch.nn.Module):
 
 
 class ScorelessDetector(torch.nn.Module):
-    """A detector answering one box and its label and no ``scores``."""
+    """A detector answering one box and its label and no ``scores``, whatever its knobs say."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.score_thresh = 0.0
+        self.detections_per_img = 1
 
     def forward(
         self, imgs: list[torch.Tensor]
@@ -166,8 +202,8 @@ class ScorelessDetector(torch.nn.Module):
         ]
 
 
-def build_empty_then_low(**_: object) -> torch.nn.Module:
-    return EmptyThenLowDetector()
+def build_known_scores(**_: object) -> torch.nn.Module:
+    return KnownScoresDetector()
 
 
 def build_scoreless(**_: object) -> torch.nn.Module:
@@ -211,13 +247,22 @@ def predictor_for(
 ) -> GenericPredictor:
     """Return a ``GenericPredictor`` over a registered checkpoint of ``scorer_models:<builder>``.
 
-    A ``task`` run over the builder completes and registers the checkpoint, which is loaded
-    through ``load_registered_checkpoint``; ``data`` is :func:`predictor_over`'s.
+    A ``task`` run over the builder (:func:`scorer_model_source`) completes and registers the
+    checkpoint, which is loaded through ``load_registered_checkpoint``; ``data`` is
+    :func:`predictor_over`'s.
+    """
+    return predictor_over(tmp_path, scorer_model_source(builder, task), data)
+
+
+def scorer_model_source(builder: str, task: str) -> dict:
+    """Return the ``model_source`` of ``scorer_models:<builder>`` for ``task``.
+
+    It names no builder keyword and normalizes by its own frames' statistics.
     """
     from tests import REPO_ROOT
     from tests._chain_fixtures import BESPOKE_MODELS, FRAME_STATISTICS
 
-    src = {
+    return {
         "builder": f"scorer_models:{builder}",
         "builder_kwargs": {},
         "source_files": [
@@ -227,7 +272,6 @@ def predictor_for(
         "task": task,
         "normalization": FRAME_STATISTICS,
     }
-    return predictor_over(tmp_path, src, data)
 
 
 def predictor_over(
