@@ -48,4 +48,17 @@ describe("useKeyboardShortcuts", () => {
     expect(onEnter).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
   });
+
+  it("answers a key a button does not act on while the button holds focus after a click", () => {
+    const onKey = vi.fn();
+    const { getByTestId } = render(<Harness onKey={onKey} onEnter={vi.fn()} />);
+
+    const btn = getByTestId("btn");
+    btn.click();
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+
+    expect(onKey).toHaveBeenCalledTimes(1);
+  });
 });
