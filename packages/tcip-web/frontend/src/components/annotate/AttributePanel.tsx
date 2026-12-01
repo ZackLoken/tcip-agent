@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { AttrType, AttributeDef } from "@/api/subjects";
 import { ATTR_TYPES, type RegistrySubjects } from "@/api/types.generated";
 import { AddValue, ValueChips } from "@/components/annotate/ValueChips";
+import { CommandButton } from "@/components/MenuButton";
 import { NotificationItem } from "@/components/Notifications";
 import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
 import { valueColor } from "@/lib/symbology";
@@ -251,14 +252,17 @@ export function AddAttribute({ subject }: { subject: string }) {
             }}
           />
           <div className="flex gap-2">
-            <button
-              type="button"
+            <CommandButton
               className="tcip-btn-primary flex-1"
-              disabled={!attrName.trim() || draftValues.length === 0}
+              disabledReason={
+                attrName.trim() && draftValues.length > 0
+                  ? null
+                  : "Name the attribute and give it at least one value"
+              }
               onClick={submit}
             >
               Add
-            </button>
+            </CommandButton>
             <button type="button" className="tcip-btn flex-1" onClick={reset}>
               Cancel
             </button>
@@ -312,17 +316,15 @@ export function ImageRatings() {
           ))}
         </div>
       ))}
-      <button
-        type="button"
+      <CommandButton
         className="tcip-btn w-full"
-        disabled={!activeSubject}
-        title={activeSubject ? undefined : "Choose a subject first"}
+        disabledReason={activeSubject ? null : "Choose a subject first"}
         onClick={() =>
           activeSubject && add("imageAnnotations", { subject: activeSubject, attributes: {} })
         }
       >
         Add rating
-      </button>
+      </CommandButton>
     </div>
   );
 }

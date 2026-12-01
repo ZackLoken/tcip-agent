@@ -158,26 +158,22 @@ export function AnnotateToolbar({
         label="Snap"
         pressed={annotateUi.snap}
         onClick={() => setSnap(!annotateUi.snap)}
-        disabled={!polygonTools}
+        disabledReason={polygonTools ? null : "Snap: in polygon mode only"}
         title="Snap to the nearest vertex (s)"
       />
       <MenuItem
         label="Stream"
         pressed={annotateUi.stream}
         onClick={() => setStream(!annotateUi.stream)}
-        disabled={!polygonTools}
+        disabledReason={polygonTools ? null : "Stream: in polygon mode only"}
         title="Freehand vertices (v)"
       />
       <MenuItem
         label="Cut"
         pressed={annotateUi.cut}
         onClick={() => setCut(!annotateUi.cut)}
-        disabled={!polygonTools}
-        title={
-          polygonTools
-            ? "Click two points on either side of the selected polygon to split it (x)"
-            : "Cut: in polygon mode only"
-        }
+        disabledReason={polygonTools ? null : "Cut: in polygon mode only"}
+        title="Click two points on either side of the selected polygon to split it (x)"
       />
       <div className="my-1 border-t border-tcip-border" />
       <MenuItem
@@ -216,12 +212,8 @@ export function AnnotateToolbar({
         label="Predictions"
         pressed={view.predictions}
         onClick={() => onView({ ...view, predictions: !view.predictions })}
-        disabled={!predictionsAvailable}
-        title={
-          predictionsAvailable
-            ? `The selected model's predictions (${ANNOTATE_KEYS.hideProposals.label})`
-            : "Choose predictions on the project card"
-        }
+        disabledReason={predictionsAvailable ? null : "Choose predictions on the project card"}
+        title={`The selected model's predictions (${ANNOTATE_KEYS.hideProposals.label})`}
       />
     </>
   );

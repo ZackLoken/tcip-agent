@@ -71,8 +71,7 @@ function ZoomControl() {
           <MenuItem
             key={label}
             label={label}
-            disabled={!ready}
-            title={ready ? undefined : "No image is on the canvas"}
+            disabledReason={ready ? null : "No image is on the canvas"}
             onClick={() => {
               if (host && ready) setView(zoomedView(zoom, view, host, imgW, imgH));
               close();

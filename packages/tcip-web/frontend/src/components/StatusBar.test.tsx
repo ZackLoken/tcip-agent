@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { StatusBar } from "@/components/StatusBar";
@@ -224,5 +224,33 @@ describe("StatusBar shape counts (stored records only, never a derived box)", ()
     render(<StatusBar />);
 
     expect(screen.getByText("2 points")).toBeInTheDocument();
+  });
+});
+
+describe("StatusBar zoom control", () => {
+  it("offers each zoom with no image on the canvas as disabled, focusable, its reason its description, doing nothing", () => {
+    useStore.getState().setActiveTab("annotate");
+    render(<StatusBar />);
+    fireEvent.click(screen.getByRole("button", { name: /^Zoom: / }));
+    const before = useStore.getState().gui.view;
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Fit",
+      "Fit width",
+      "Fit height",
+      "25%",
+      "50%",
+      "100%",
+      "200%",
+      "400%",
+    ]);
+    for (const item of items) {
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).not.toBeDisabled();
+      expect(item).toHaveAccessibleDescription("No image is on the canvas");
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "Fit" }));
+    expect(useStore.getState().gui.view).toBe(before);
   });
 });

@@ -1,6 +1,46 @@
-/** The menu button the Annotate toolbar and the status line open their menus from. */
+/** The command button whose reason for not running is reachable from the keyboard, and the menu
+ *  button and rows the Annotate toolbar, the status line and the Subjects pane are built from. */
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+/** A button for a command that, while `disabledReason` says why it cannot run, is shown disabled,
+ *  stays focusable, does nothing when activated, and has the reason as its accessible description
+ *  and its hover title; otherwise a plain button, `title` its hover text. */
+export function CommandButton({
+  disabledReason = null,
+  onClick,
+  title,
+  className = "",
+  children,
+  ...button
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "disabled" | "type"> & {
+  disabledReason?: string | null;
+}) {
+  const reasonId = useId();
+  const blocked = disabledReason !== null;
+  return (
+    <>
+      <button
+        type="button"
+        {...button}
+        aria-disabled={blocked || undefined}
+        aria-describedby={blocked ? reasonId : undefined}
+        title={blocked ? disabledReason : title}
+        onClick={(e) => {
+          if (!blocked) onClick?.(e);
+        }}
+        className={`${className} aria-disabled:cursor-not-allowed aria-disabled:opacity-40`}
+      >
+        {children}
+      </button>
+      {blocked && (
+        <span id={reasonId} className="sr-only">
+          {disabledReason}
+        </span>
+      )}
+    </>
+  );
+}
 
 /** A button that opens a menu beside itself, beneath it or with `above` over it, its start edge
  *  or with `alignEnd` its end edge lined up with the button's; the menu closes on any click
@@ -60,29 +100,29 @@ export function MenuButton({
   );
 }
 
-/** One menu row: a tool that stays pressed, or an action that closes the menu. */
+/** One menu row: a tool that stays pressed, or an action that closes the menu; while
+ *  `disabledReason` says why it cannot run, a disabled row carrying that reason. */
 export function MenuItem({
   label,
   onClick,
   pressed,
-  disabled,
+  disabledReason = null,
   title,
 }: {
   label: string;
   onClick: () => void;
   pressed?: boolean;
-  disabled?: boolean;
+  disabledReason?: string | null;
   title?: string;
 }) {
   return (
-    <button
-      type="button"
+    <CommandButton
       role={pressed === undefined ? "menuitem" : "menuitemcheckbox"}
       aria-checked={pressed}
       onClick={onClick}
-      disabled={disabled}
+      disabledReason={disabledReason}
       title={title}
-      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-tcip-fg hover:bg-tcip-hover disabled:opacity-40 disabled:hover:bg-transparent"
+      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-tcip-fg hover:bg-tcip-hover aria-disabled:hover:bg-transparent"
     >
       {pressed !== undefined && (
         <span
@@ -91,6 +131,6 @@ export function MenuItem({
         />
       )}
       {label}
-    </button>
+    </CommandButton>
   );
 }

@@ -91,7 +91,34 @@ describe("AttributePanel presence", () => {
     render(<SubjectsPane focused={null} />);
     expect(screen.queryByRole("group", { name: DECLARED })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add attribute" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add rating" })).toBeDisabled();
+    const addRating = screen.getByRole("button", { name: "Add rating" });
+    expect(addRating).toHaveAttribute("aria-disabled", "true");
+    expect(addRating).not.toBeDisabled();
+    expect(addRating).toHaveAccessibleDescription("Choose a subject first");
+    fireEvent.click(addRating);
+    expect(useStore.getState().canvas.imageAnnotations).toEqual([]);
+  });
+
+  it("gives the empty attribute draft's Add and an empty value's Add their reasons as their descriptions", async () => {
+    act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED));
+    const saveSpy = vi.spyOn(subjectsApi, "save");
+    render(<SubjectsPane focused={null} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add attribute" }));
+    const addAttribute = screen.getByRole("button", { name: "Add" });
+    expect(addAttribute).toHaveAttribute("aria-disabled", "true");
+    expect(addAttribute).toHaveAccessibleDescription(
+      "Name the attribute and give it at least one value",
+    );
+    await act(() => Promise.resolve(fireEvent.click(addAttribute)));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: ADD_A_VALUE }));
+    const addValue = screen.getByRole("button", { name: "Add" });
+    expect(addValue).toHaveAttribute("aria-disabled", "true");
+    expect(addValue).toHaveAccessibleDescription("Type a value to add");
+    await act(() => Promise.resolve(fireEvent.click(addValue)));
+    expect(saveSpy).not.toHaveBeenCalled();
   });
 
   it("shows the active subject's declared attributes and no per-shape value select", () => {

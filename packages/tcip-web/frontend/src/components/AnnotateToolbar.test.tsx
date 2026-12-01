@@ -36,6 +36,15 @@ const LOADED = storedOf(LABEL_ANSWERS.registry_loaded);
 const SERVED = LOADED.subjects;
 const [SERVED_NAME] = Object.keys(SERVED);
 
+/** That `control` is shown disabled and stays focusable, its `reason` its accessible
+ *  description and its hover title. */
+function expectBlocked(control: HTMLElement, reason: string) {
+  expect(control).toHaveAttribute("aria-disabled", "true");
+  expect(control).not.toBeDisabled();
+  expect(control).toHaveAccessibleDescription(reason);
+  expect(control).toHaveAttribute("title", reason);
+}
+
 const modeButton = (name: "Box" | "Polygon" | "Point") =>
   screen.getByRole("button", { name: new RegExp(`^${name}$`) });
 
@@ -142,7 +151,10 @@ describe("AnnotateToolbar engine prompt", () => {
     const onPropose = vi.fn();
     renderToolbar(NO_BAND_CHOICE, { onPropose });
     fireEvent.click(promptToggle());
-    expect(screen.getByRole("button", { name: "Propose" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("button", { name: "Propose" }),
+      "Click objects or draw boxes around them to hold prompts first",
+    );
     act(() => {
       useStore.getState().addPromptPoint([10, 10]);
       useStore.getState().addPromptBox([20, 20, 40, 40]);
@@ -174,7 +186,7 @@ describe("AnnotateToolbar engine prompt", () => {
     });
 
     expect(promptToggle()).toHaveTextContent("Proposing");
-    expect(screen.getByRole("button", { name: "Find" })).toBeDisabled();
+    expectBlocked(screen.getByRole("button", { name: "Find" }), "A prompt is being sent");
     fireEvent.click(screen.getByRole("button", { name: "Find" }));
     expect(onPhrase).not.toHaveBeenCalled();
   });
@@ -205,8 +217,14 @@ describe("AnnotateToolbar draw mode", () => {
     renderToolbar();
     fireEvent.click(modeButton("Point"));
     openEdit();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Snap" })).toBeDisabled();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Stream" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Snap" }),
+      "Snap: in polygon mode only",
+    );
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Stream" }),
+      "Stream: in polygon mode only",
+    );
   });
 
   it("the Edit menu holds the five editing tools and nothing else", () => {
@@ -233,7 +251,10 @@ describe("AnnotateToolbar draw mode", () => {
       "Proposals",
       "Predictions",
     ]);
-    expect(screen.getByRole("menuitemcheckbox", { name: "Predictions" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Predictions" }),
+      "Choose predictions on the project card",
+    );
 
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Labels" }));
     expect(useStore.getState().annotateUi.visible).toBe(false);
@@ -289,8 +310,7 @@ describe("AnnotateToolbar Cut item", () => {
     renderToolbar();
     openEdit();
     const cutItem = screen.getByRole("menuitemcheckbox", { name: "Cut" });
-    expect(cutItem).toBeDisabled();
-    expect(cutItem).toHaveAttribute("title", "Cut: in polygon mode only");
+    expectBlocked(cutItem, "Cut: in polygon mode only");
   });
 
   it("states the how-to once enabled, in polygon mode", () => {
@@ -298,7 +318,7 @@ describe("AnnotateToolbar Cut item", () => {
     fireEvent.click(modeButton("Polygon"));
     openEdit();
     const cutItem = screen.getByRole("menuitemcheckbox", { name: "Cut" });
-    expect(cutItem).not.toBeDisabled();
+    expect(cutItem).not.toHaveAttribute("aria-disabled");
     expect(cutItem).toHaveAttribute(
       "title",
       "Click two points on either side of the selected polygon to split it (x)",
