@@ -200,10 +200,10 @@ export function SubjectsPane({
       aria-labelledby={`${bodyId}-title`}
       className="pointer-events-auto flex min-h-0 w-60 flex-col rounded-md border border-tcip-border-hover bg-tcip-panel/95 shadow-lg backdrop-blur-sm"
     >
-      <h2 className="m-0">
+      <h2 id={`${bodyId}-title`} className="m-0">
         <button
           type="button"
-          id={`${bodyId}-title`}
+          id={open ? undefined : SUBJECT_CONTROL_ID}
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen(!open)}

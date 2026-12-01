@@ -1402,6 +1402,31 @@ describe("AnnotateTab entries on the canvas", () => {
     expect(screen.getByRole("region", { name: "Subjects" })).toContainElement(control);
   });
 
+  it("puts focus on the collapsed Subjects pane's title once a refused new subject is dismissed", async () => {
+    render(<AnnotateTab />);
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+    await flush();
+    const title = screen.getByRole("button", { name: "Subjects" });
+    fireEvent.click(title);
+    expect(title).toHaveAttribute("aria-expanded", "false");
+    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
+    vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
+    const root = useStore.getState().gui.dataset!.dataset_root;
+    await act(() =>
+      saveRegistry(
+        { husk: { description: "one husk" } },
+        "Could not add the subject",
+        refusedRegistryKey("new subject", root),
+      ),
+    );
+
+    const [entry] = onCanvas();
+    fireEvent.click(
+      within(entry).getByRole("button", { name: /^Dismiss: Could not add the subject/ }),
+    );
+    expect(title).toHaveFocus();
+  });
+
   it("is dismissed by a control named from its text, taking Reload with it", async () => {
     await refusedSave(await versionConflict());
 
