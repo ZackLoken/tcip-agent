@@ -51,8 +51,10 @@ POSTURE_FACTS = (
     f"goes to {report_friction.__name__} the moment it happens",
     f"is itself a {report_friction.__name__}, never a silent skip",
     f"ends with {write_retrospective.__name__}",
+    "It proposes no fix",
+    "Write American English in everything a person reads",
 )
-"""The sentences every orientation but a resume's tells the agent about reporting."""
+"""The sentences every orientation but a resume's tells the agent about reporting and writing."""
 
 
 def _claude_start(conversation: str, source: str) -> dict:
