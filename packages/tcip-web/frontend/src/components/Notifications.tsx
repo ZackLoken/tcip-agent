@@ -39,7 +39,7 @@ export const NotificationsButton = forwardRef<
       aria-expanded={open}
       aria-label={name}
       title={name}
-      className={`relative flex items-center gap-1.5 px-2.5 h-7 mr-1 rounded text-[13px] font-medium transition-colors ${
+      className={`relative flex items-center gap-1.5 px-2.5 h-7 rounded text-[13px] font-medium transition-colors ${
         open
           ? "bg-tcip-accent text-white"
           : "bg-transparent text-tcip-muted hover:text-tcip-fg hover:bg-tcip-hover"
