@@ -287,8 +287,8 @@ def test_a_capture_with_no_candidate_left_answers_the_same_refusals_and_its_reco
     """With every frame finished, each refusal still answers, and a valid call its record.
 
     No floor for the uncertainty scorer, a floor out of bounds, a floor for the diversity
-    scorer and a detector exposing no knob are each refused as over candidates; the valid call
-    answers an empty queue with the pass's record at its floor.
+    scorer, a detector exposing no knob and a floor for a classifier are each refused as over
+    candidates; the valid call answers an empty queue with the pass's record at its floor.
     """
     from tests._chain_fixtures import BARE_NO_KNOB_DETECTOR, BUILT_DETECTOR
     from tests._producer_fixtures import label_image, mark_complete
@@ -303,6 +303,12 @@ def test_a_capture_with_no_candidate_left_answers_the_same_refusals_and_its_reco
         tmp_path,
         model_source={**BUILT_DETECTOR, "builder": BARE_NO_KNOB_DETECTOR},
     )
+    head = registered_checkpoint(
+        tmp_path,
+        model_source=scorer_model_source(
+            "build_quarter_classifier", "classification"
+        ),
+    )
 
     def ranked(
         scorer: dict, conf: float | None, under: str = checkpoint
@@ -316,6 +322,9 @@ def test_a_capture_with_no_candidate_left_answers_the_same_refusals_and_its_reco
         OUT_OF_BOUNDS: ranked(UNCERTAINTY, 1.5),
         "reads no detection score": ranked(DIVERSITY, 0.5),
         "exposes no score_thresh": ranked(UNCERTAINTY, 0.5, knobless),
+        "a confidence threshold governs a detector's boxes": ranked(
+            UNCERTAINTY, 0.5, head
+        ),
     }
     valid = ranked(UNCERTAINTY, 0.5)
 

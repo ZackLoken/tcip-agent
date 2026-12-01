@@ -419,6 +419,8 @@ def test_the_tool_and_the_job_rank_a_detector_at_one_floor_alike(
     )
     assert resp.status_code == 200, resp.text
     body = ended(opened_client, resp.json()["job_id"])
+    ranked = QueueRanked.model_validate(body["state"]).ranked
+    assert ranked.execution is not None and ranked.execution.conf == 0.1
 
     tool_answer = prioritize_review_queue(
         opened_project,
@@ -429,8 +431,6 @@ def test_the_tool_and_the_job_rank_a_detector_at_one_floor_alike(
         rationale=QUEUE["rationale"],
         conf=0.1,
     )
-    ranked = QueueRanked.model_validate(body["state"]).ranked
-    assert ranked.execution is not None and ranked.execution.conf == 0.1
     assert pydantic_core.to_jsonable_python(
         ranked
     ) == pydantic_core.to_jsonable_python(tool_answer)
