@@ -7,12 +7,14 @@ import { sessionsApi } from "@/api/sessions";
 import { SUBJECT_COLORS, subjectColor, subjectsApi } from "@/api/subjects";
 import { CONF_REFUSED, type ImageBands, PLAIN } from "@/api/types.generated";
 import { stateSocket } from "@/api/ws";
+import { Dock } from "@/components/Dock";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { NotificationsPane } from "@/components/Notifications";
 import { StatusBar } from "@/components/StatusBar";
 import type { BandChoice } from "@/lib/bandSelection";
 import { notifyCanvasStateRequest } from "@/lib/canvasSync";
 import { dismissLabel } from "@/lib/dismissLabel";
+import { closePane, minimizePane, NOTIFICATIONS, openPane } from "@/lib/dock";
 import type { LoadedImage } from "@/lib/imageLoader";
 import { CUT_MISSES_REFUSAL } from "@/lib/polygonGeometry";
 import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
@@ -2128,6 +2130,55 @@ describe("AnnotateTab with the notifications pane open", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByRole("dialog", { name: "Shortcuts" })).toBeInTheDocument();
+  });
+});
+
+describe("AnnotateTab as the dock's work area", () => {
+  beforeEach(measureWindow);
+
+  it("keeps the canvas's edits, focus and view, its labels read once, through a pane's open, minimize, close and a reset", async () => {
+    act(() => useStore.getState().resetDockLayout());
+    function Docked() {
+      const model = useStore((s) => s.dockModel);
+      return <Dock model={model} work={<AnnotateTab />} />;
+    }
+    render(<Docked />);
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+    await flush();
+    act(() => {
+      const s = useStore.getState();
+      s.add("boxes", {
+        x1: 10,
+        y1: 10,
+        x2: 50,
+        y2: 50,
+        subject: s.gui.active_subject!,
+        attributes: {},
+      });
+      s.setFocus({ kind: "box", index: useStore.getState().canvas.boxes.length - 1 });
+      s.setView({ scale: 2, offset_x: 5, offset_y: 7 });
+    });
+    const kept = () => {
+      const { canvas, gui } = useStore.getState();
+      return { boxes: canvas.boxes, dirty: canvas.dirty, focus: canvas.focus, view: gui.view };
+    };
+    const before = kept();
+    expect(before.dirty).toBe(true);
+    const model = () => useStore.getState().dockModel;
+
+    act(() => openPane(model(), NOTIFICATIONS));
+    await PANE_FOCUS.heading();
+    act(() => minimizePane(model(), NOTIFICATIONS));
+    act(() => openPane(model(), NOTIFICATIONS));
+    act(() => closePane(model(), NOTIFICATIONS));
+    act(() => openPane(model(), NOTIFICATIONS));
+    act(() => useStore.getState().resetDockLayout());
+    await flush();
+
+    const after = kept();
+    expect(after).toEqual(before);
+    expect(after.boxes).toBe(before.boxes);
+    expect(loadSpy).toHaveBeenCalledTimes(1);
   });
 });
 
