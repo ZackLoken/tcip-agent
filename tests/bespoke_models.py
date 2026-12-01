@@ -297,7 +297,7 @@ def save_built_weights_and_a_second_checkpoint(ctx: TrainContext) -> None:
 # ---------------------------------------------------------------------------
 # Sibling builders: agent-authored modules that wire the kept nn.Module blocks
 # for the non-detector tasks. Same forward contract the trainer/eval expect:
-# a loss dict in train mode (``head{i}_{k}``), decoded predictions in eval mode.
+# a loss dict in train mode, the heads' decoded predictions composed in eval mode.
 # ---------------------------------------------------------------------------
 
 from tcip_mcp.pipelines.components.backbones import BackboneWrapper
@@ -308,6 +308,7 @@ from tcip_mcp.pipelines.components.heads import (
     SemanticSegHead,
 )
 from tcip_mcp.pipelines.components.necks import FPN, GlobalAvgPoolNeck
+from tcip_mcp.pipelines.eval_output import compose
 
 
 def _resnet18(in_chans: int = 3) -> BackboneWrapper:
@@ -350,17 +351,24 @@ class BespokeComposed(_FreezesBackbone, nn.Module):
 
         images = normalize(images, self.image_mean, self.image_std)
         feats = self.neck(self.backbone(images))
-        out: dict[str, torch.Tensor] = {}
         if self.training and targets is not None:
-            for i, head in enumerate(self.heads):
-                o = head(feats, targets)
-                for k, v in head.compute_loss(o, targets).items():
-                    out[f"head{i}_{k}"] = v
-        else:
-            for i, head in enumerate(self.heads):
-                for k, v in head.decode(head(feats)).items():
-                    out[f"head{i}_{k}"] = v
-        return out
+            return {
+                k: v
+                for head in self.heads
+                for k, v in head.compute_loss(
+                    head(feats, targets), targets
+                ).items()
+            }
+        return self.evaluated(
+            [head.decode(head(feats)) for head in self.heads]
+        )
+
+    @staticmethod
+    def evaluated(
+        decoded: list[dict[str, torch.Tensor]],
+    ) -> dict[str, torch.Tensor]:
+        """Return the evaluation output of the heads' ``decoded`` outputs, by ``compose``."""
+        return compose(decoded)
 
     def get_param_groups(
         self, backbone_lr: float = 1e-4, head_lr: float = 1e-3
@@ -387,6 +395,43 @@ class BespokeComposed(_FreezesBackbone, nn.Module):
                 "lr": head_lr,
             },
         ]
+
+
+class UncomposedOutput(BespokeComposed):
+    """A :class:`BespokeComposed` whose eval output keeps its heads' own decode keys."""
+
+    @staticmethod
+    def evaluated(
+        decoded: list[dict[str, torch.Tensor]],
+    ) -> dict[str, torch.Tensor]:
+        """Return every head's ``decoded`` values under the head's own decode keys."""
+        return {k: v for outputs in decoded for k, v in outputs.items()}
+
+
+def uncomposed(model: BespokeComposed) -> UncomposedOutput:
+    """Return an :class:`UncomposedOutput` over ``model``'s own modules and statistics."""
+    (head,) = model.heads
+    return UncomposedOutput(
+        model.backbone, model.neck, head, model.image_mean, model.image_std
+    )
+
+
+def build_uncomposed_classifier(
+    *,
+    num_classes: int,
+    image_mean: list[float],
+    image_std: list[float],
+    in_chans: int = 3,
+) -> UncomposedOutput:
+    """Build :func:`build_bespoke_classifier`'s model with its decode outputs uncomposed."""
+    return uncomposed(
+        build_bespoke_classifier(
+            num_classes=num_classes,
+            image_mean=image_mean,
+            image_std=image_std,
+            in_chans=in_chans,
+        )
+    )
 
 
 class _Pyramid(nn.Module):

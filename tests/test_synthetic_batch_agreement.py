@@ -22,6 +22,7 @@ pytest.importorskip("PIL")
 import torch  # noqa: E402
 
 from tcip_mcp.pipelines.components.heads import OrdinalHead  # noqa: E402
+from tcip_mcp.pipelines.eval_output import compose  # noqa: E402
 from tcip_mcp.pipelines.model_contract import (
     check_model_contract,
     overfit_check,
@@ -66,8 +67,8 @@ class _OrdinalProbe(torch.nn.Module):
     """A minimal ordinal model built on the real ``OrdinalHead``.
 
     It feeds the head each image's per-channel mean. In training with targets given it appends
-    the targets to ``seen`` and answers the head's own losses, prefixed ``head0_``; otherwise it
-    answers the head's decoding.
+    the targets to ``seen`` and answers the head's own losses; otherwise it answers the head's
+    decoding, composed.
     """
 
     def __init__(self, num_ranks: int, in_chans: int = 3) -> None:
@@ -81,11 +82,8 @@ class _OrdinalProbe(torch.nn.Module):
         out = self.head(images.mean(dim=(2, 3)))
         if self.training and targets is not None:
             self.seen.append(targets)
-            return {
-                f"head0_{k}": v
-                for k, v in self.head.compute_loss(out, targets).items()
-            }
-        return self.head.decode(out)
+            return self.head.compute_loss(out, targets)
+        return compose([self.head.decode(out)])
 
 
 def _real_detection_item(tmp_path: Path) -> tuple[torch.Tensor, dict]:

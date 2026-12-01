@@ -7,20 +7,20 @@ from __future__ import annotations
 
 from typing import cast
 
+from tcip_mcp.pipelines.eval_output import CONFIDENCES, head_values
 from tcip_mcp.pipelines.inference.passes import DetectionPass, HeadPass
 
 
 def _confidence_values(pred: DetectionPass | HeadPass) -> list[float]:
     """Return a pass's flat confidences: a detector's detection scores, a head's image-level ones.
 
-    Classification/ordinal heads emit per-image confidences under ``head{i}_confidences``; matching
-    the suffix covers a model with any number of heads. ``*_probabilities`` is not matched.
+    A head pass's are every head's ``eval_output.CONFIDENCES`` list (``eval_output.head_values``).
     """
     if isinstance(pred, DetectionPass):
         return [d.score for d in pred.detections]
     values: list[float] = []
-    for key, val in pred.outputs.items():
-        if key.endswith("_confidences") and isinstance(val, list):
+    for val in head_values(pred.outputs, CONFIDENCES):
+        if isinstance(val, list):
             values.extend(map(float, cast("list[float]", val)))
     return values
 
@@ -30,7 +30,7 @@ def unscoreable(
 ) -> list[DetectionPass | HeadPass]:
     """Return the predictions with no confidence-bearing signal.
 
-    That is a head's pass with no ``*_confidences`` output; a detector's pass is scored, one with
+    That is a head's pass with no head's confidences; a detector's pass is scored, one with
     no detection a scored negative.
     """
     return [
