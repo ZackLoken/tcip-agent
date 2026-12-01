@@ -1892,7 +1892,6 @@ export function AnnotateTab() {
           view={shown}
           onView={setShown}
           predictionsAvailable={!!bucket}
-          focused={null}
         />
         <div className="relative flex-1 flex items-center justify-center bg-tcip-canvas px-4">
           <p className="text-tcip-muted">No image. Choose a date with images.</p>
@@ -1928,7 +1927,6 @@ export function AnnotateTab() {
         view={shown}
         onView={setShown}
         predictionsAvailable={!!bucket}
-        focused={focused}
       />
       <ReviewStrip
         reviewing={reviewing}

@@ -10,22 +10,19 @@ import { useStore } from "@/store";
 import { canvasOnPage } from "@/store/slices/canvas";
 import { valueChosen } from "@/store/slices/gui";
 
-/** One attribute's choices as a row of buttons: "unset" first, then each value in its color; with
- *  `digits` each is led by the digit key that chooses it (0 for unset, then the first nine
- *  values). The `chosen` one is pressed, unset while none is. Each button's accessible name begins
- *  with its visible text and names `actsOn`; a click answers the value, null for unset. */
+/** One attribute's choices as a row of buttons: "unset" first, then each value in its color. The
+ *  `chosen` one is pressed, unset while none is. Each button's accessible name begins with its
+ *  visible text and names `actsOn`; a click answers the value, null for unset. */
 export function ValueButtons({
   attribute,
   values,
   chosen,
-  digits,
   actsOn,
   onChoose,
 }: {
   attribute: string;
   values: string[];
   chosen: string | undefined;
-  digits: boolean;
   actsOn: string;
   onChoose: (value: string | null) => void;
 }) {
@@ -36,16 +33,15 @@ export function ValueButtons({
         {attribute}
       </span>
       <div className="inline-flex flex-wrap gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
-        {choices.map((value, i) => {
+        {choices.map((value) => {
           const word = value ?? "unset";
-          const digit = digits && i < 10 ? i : null;
           const pressed = (chosen ?? null) === value;
           return (
             <button
               key={word}
               type="button"
               aria-pressed={pressed}
-              aria-label={`${digit === null ? word : `${digit} ${word}`}, ${actsOn}`}
+              aria-label={`${word}, ${actsOn}`}
               title={value === null ? `No ${attribute} value` : value}
               onClick={() => onChoose(value)}
               className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold ${
@@ -57,7 +53,6 @@ export function ValueButtons({
                 style={{ background: valueColor(values, value ?? undefined) }}
                 aria-hidden
               />
-              {digit !== null && <span className="font-mono opacity-80">{digit}</span>}
               {word}
             </button>
           );
@@ -267,7 +262,6 @@ export function ImageRatings() {
                 attribute={name}
                 values={def.values}
                 chosen={a.attributes[name]}
-                digits={false}
                 actsOn={`${name} of the ${a.subject} rating`}
                 onChoose={(value) => {
                   const attributes = valueChosen(a.attributes, name, value);

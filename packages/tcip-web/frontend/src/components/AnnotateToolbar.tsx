@@ -1,17 +1,13 @@
 /**
- * Annotate-tab toolbar, three groups that break onto further lines as the work area narrows: the
- * tool mode (Point, Box, Polygon) with the
- * engine prompt; the subject picker, the active subject's attribute values as a row of buttons, the
- * Edit menu (Snap, Stream, Cut, Undo, Redo), the View menu (Labels, Proposals, Predictions), Save
- * and the band picker for a multispectral image; then the image stepper with its filter by
- * annotation status or a review queue's rank order, whose select also opens the review queue's
- * launch, the Complete control and Help.
+ * Annotate-tab toolbar: the tool mode (Point, Box, Polygon) with the engine prompt; the Edit menu
+ * (Snap, Stream, Cut, Undo, Redo), the View menu (Labels, Proposals, Predictions), Save and the
+ * band picker for a multispectral image; then the image stepper with its filter by annotation
+ * status or a review queue's rank order, whose select also opens the review queue's launch, the
+ * Complete control and Help.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { subjectColor } from "@/api/subjects";
-import { ValueButtons } from "@/components/annotate/AttributePanel";
 import { EnginePrompt } from "@/components/annotate/EnginePrompt";
 import { ReviewQueueLaunch } from "@/components/annotate/ReviewQueueLaunch";
 import { BandPicker } from "@/components/BandPicker";
@@ -28,14 +24,9 @@ import {
   type ImageFilter,
 } from "@/lib/imageFilter";
 import { currentImage } from "@/lib/paths";
-import { SUBJECT_CONTROL_ID } from "@/lib/registrySave";
-import type { ReviewItem } from "@/lib/reviewItems";
-import { useSubjectColors } from "@/lib/subjectColors";
-import { firstAttribute } from "@/lib/symbology";
 import { useStore } from "@/store";
-import { canvasOnPage, labelsRefusal } from "@/store/slices/canvas";
-import { valueTarget } from "@/store/slices/gui";
-import { isFinished, TOOL_ARRAY, type AnnotateView, type SubjectState } from "@/store/types";
+import { labelsRefusal } from "@/store/slices/canvas";
+import { isFinished, type AnnotateView, type SubjectState } from "@/store/types";
 
 /** A button that drops a menu beneath itself; the menu closes on any click outside it. */
 function MenuButton({
@@ -169,7 +160,6 @@ export function AnnotateToolbar({
   view,
   onView,
   predictionsAvailable,
-  focused,
 }: {
   onSave: () => void;
   /** Abandon the save in flight, which the Save button offers while one is. */
@@ -191,19 +181,10 @@ export function AnnotateToolbar({
   onView: (next: AnnotateView) => void;
   // Whether a predictions bucket is selected, so the Predictions entry has something to show.
   predictionsAvailable: boolean;
-  // The focused item, whose attribute values the value row sets when it is an annotation.
-  focused: ReviewItem | null;
 }) {
   const dataset = useStore((s) => s.gui.dataset);
   const mode = useStore((s) => s.gui.mode);
   const setMode = useStore((s) => s.setMode);
-  const activeSubject = useStore((s) => s.gui.active_subject);
-  const setActiveSubject = useStore((s) => s.setActiveSubject);
-  const registry = useStore((s) => s.registry.subjects);
-  const canvasBoxes = useStore((s) => canvasOnPage(s).boxes);
-  const canvasPolygons = useStore((s) => canvasOnPage(s).polygons);
-  const canvasPoints = useStore((s) => canvasOnPage(s).points);
-  const canvasImageAnnotations = useStore((s) => canvasOnPage(s).imageAnnotations);
   const saving = useStore((s) => s.canvas.saving !== null);
   const labelsReason = useStore(labelsRefusal);
   const annotateUi = useStore((s) => s.annotateUi);
@@ -215,22 +196,6 @@ export function AnnotateToolbar({
   const undo = useStore((s) => s.undo);
   const redo = useStore((s) => s.redo);
 
-  const subjectNames = useMemo(() => Object.keys(registry), [registry]);
-  useSubjectColors(); // re-render on a recolor: the swatches below call subjectColor() fresh
-
-  const [subjectMenuOpen, setSubjectMenuOpen] = useState(false);
-
-  // Counts per subject across everything on the current canvas (boxes + polygons + points + ratings).
-  const subjectCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    const bump = (subj: string) => counts.set(subj, (counts.get(subj) ?? 0) + 1);
-    for (const b of canvasBoxes) bump(b.subject);
-    for (const p of canvasPolygons) bump(p.subject);
-    for (const p of canvasPoints) bump(p.subject);
-    for (const a of canvasImageAnnotations) bump(a.subject);
-    return counts;
-  }, [canvasBoxes, canvasPolygons, canvasPoints, canvasImageAnnotations]);
-
   const imageName = currentImage(dataset)?.name ?? null;
   const nav = useImageNav();
   const ranking = annotateUi.reviewQueue !== null && unended(annotateUi.reviewQueue.state);
@@ -239,23 +204,7 @@ export function AnnotateToolbar({
   const finished = isFinished(subjectState);
   const polygonTools = mode === "polygon";
 
-  const activeCount = activeSubject ? (subjectCounts.get(activeSubject) ?? 0) : 0;
-
-  // The active subject's attributes, whose values the row chooses for the selected annotation of
-  // that subject and for the boxes drawn next.
-  const chooseValue = useStore((s) => s.chooseValue);
   const setHelpOpen = useStore((s) => s.setHelpOpen);
-  const activeValues = useStore((s) => (activeSubject ? s.activeValues[activeSubject] : undefined));
-  const valueAttributes = Object.entries(
-    (activeSubject && registry[activeSubject]?.attributes) || {},
-  );
-  const digitAttribute = activeSubject ? firstAttribute(registry, activeSubject)?.name : undefined;
-  const target = activeSubject ? valueTarget(focused, activeSubject) : null;
-  const targetShape =
-    target &&
-    { boxes: canvasBoxes, polygons: canvasPolygons, points: canvasPoints }[
-      TOOL_ARRAY[target.shape]
-    ][target.index];
 
   return (
     <div className="shrink-0 border-b border-tcip-border bg-tcip-panel">
@@ -283,98 +232,7 @@ export function AnnotateToolbar({
 
         <EnginePrompt proposing={proposing} onPhrase={onPhrase} onPropose={onPropose} />
 
-        <div className="flex min-w-0 items-center gap-3">
-          <Divider />
-
-          {/* Subject picker */}
-          <div className="relative min-w-0">
-            <button
-              id={SUBJECT_CONTROL_ID}
-              type="button"
-              onClick={() => setSubjectMenuOpen((o) => !o)}
-              aria-expanded={subjectMenuOpen}
-              className="flex h-[30px] max-w-full items-center gap-2 rounded border border-tcip-border bg-tcip-bg px-2.5 text-tcip-fg hover:border-tcip-border-hover"
-            >
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-xs"
-                style={{ background: activeSubject ? subjectColor(activeSubject) : "#666" }}
-                aria-hidden
-              />
-              <span className="truncate font-semibold" title={activeSubject ?? undefined}>
-                {activeSubject ?? "select subject"}
-              </span>
-              <span className="shrink-0 font-mono text-tcip-muted">({activeCount})</span>
-              <svg
-                viewBox="0 0 10 10"
-                width="9"
-                height="9"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0"
-              >
-                <path
-                  d="M2 4l3 3 3-3"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="text-tcip-muted"
-                />
-              </svg>
-            </button>
-            {subjectMenuOpen && (
-              <>
-                <div
-                  role="presentation"
-                  className="fixed inset-0 z-10"
-                  onClick={() => setSubjectMenuOpen(false)}
-                />
-                <div className="absolute left-0 top-full z-20 mt-1 max-h-[75vh] w-72 overflow-auto rounded-md border border-tcip-border bg-tcip-panel py-1 shadow-lg">
-                  {subjectNames.map((name) => (
-                    <div key={name} className="flex items-center gap-2 px-2 hover:bg-tcip-hover">
-                      <span
-                        className="h-3.5 w-3.5 shrink-0 rounded-xs border border-tcip-border"
-                        style={{ background: subjectColor(name) }}
-                        aria-hidden
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSubject(name);
-                          setSubjectMenuOpen(false);
-                        }}
-                        className="flex flex-1 items-center py-1 text-left text-tcip-fg"
-                      >
-                        <span className={name === activeSubject ? "font-semibold" : ""}>
-                          {name}
-                        </span>
-                        <span className="ml-auto font-mono text-tcip-muted">
-                          {subjectCounts.get(name) ?? 0}
-                        </span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {activeSubject && valueAttributes.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {valueAttributes.map(([name, def]) => (
-              <ValueButtons
-                key={name}
-                attribute={name}
-                values={def.values}
-                chosen={target ? targetShape?.attributes[name] : activeValues?.[name]}
-                digits={name === digitAttribute}
-                actsOn={target ? `${name} of the selected shape` : `${name} new boxes take`}
-                onChoose={(value) => chooseValue(target, activeSubject, name, value)}
-              />
-            ))}
-          </div>
-        )}
+        <Divider />
 
         <MenuButton label="Edit" pressed={annotateUi.snap || annotateUi.stream || annotateUi.cut}>
           {(close) => (

@@ -6,6 +6,7 @@ import { ATTR_TYPES } from "@/api/types.generated";
 import { SubjectsPane } from "@/components/annotate/SubjectsPane";
 import { NotificationsPane } from "@/components/Notifications";
 import { adoptLoad, refusedRegistryKey, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
+import { NO_MATCHES, reviewItems, type ReviewItem } from "@/lib/reviewItems";
 import { useStore } from "@/store";
 import { loadOf } from "@/test/annotate";
 import { RESULTS_ANSWERS } from "@/test/deliveryRecords";
@@ -537,5 +538,81 @@ describe("SubjectsPane new subject", () => {
     // active subject is kept rather than reverted (unlike an ordinary refusal above).
     expect(tokenOf(useStore.getState().registry.version)).toBe(gap.body.detail.what.version);
     expect(useStore.getState().gui.active_subject).toBe("husk");
+  });
+});
+
+describe("SubjectsPane values", () => {
+  /** The pane's button for the `i`th declared value, by the digit it is chosen with. */
+  const valueButton = (i: number) =>
+    screen.getByRole("button", { name: new RegExp(`^${i + 1} ${DECLARED_VALUES[i]},`) });
+  const unsetButton = () => screen.getByRole("button", { name: /^0 unset,/ });
+
+  /** Put a box of the active subject holding no value on the canvas, and answer it as the
+   *  focused item. */
+  function focusedNewBox(): ReviewItem {
+    addBox();
+    const { canvas } = useStore.getState();
+    const item = reviewItems({
+      canvas,
+      proposals: [],
+      matches: NO_MATCHES,
+      reviewing: false,
+      flags: canvas.flags,
+    }).at(-1);
+    if (!item) throw new Error("the canvas holds no item");
+    return item;
+  }
+
+  beforeEach(() => act(() => useStore.getState().setRegistry({ [SUBJECT]: DECLARING }, UNSTORED)));
+
+  it("lists no value on a subject that declares no attribute", () => {
+    act(() => useStore.getState().setRegistry(BARE_REGISTRY, UNSTORED));
+    render(<SubjectsPane focused={null} />);
+    expect(screen.queryByRole("group", { name: DECLARED })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^0 unset,/ })).toBeNull();
+  });
+
+  it("with nothing focused, chooses the active value, keeps it pressed again, and clears it by 0 unset", () => {
+    render(<SubjectsPane focused={null} />);
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(valueButton(1));
+    expect(useStore.getState().activeValues[SUBJECT]).toEqual({ [DECLARED]: DECLARED_VALUES[1] });
+    expect(valueButton(1)).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(valueButton(1));
+    expect(useStore.getState().activeValues[SUBJECT]).toEqual({ [DECLARED]: DECLARED_VALUES[1] });
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().activeValues[SUBJECT]).toEqual({});
+    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the focused box's value when it is pressed again, and clears it by 0 unset", () => {
+    const focused = focusedNewBox();
+    render(<SubjectsPane focused={focused} />);
+    fireEvent.click(valueButton(0));
+    fireEvent.click(valueButton(0));
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
+      [DECLARED]: DECLARED_VALUES[0],
+    });
+    expect(valueButton(0)).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(unsetButton());
+    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({});
+    expect(useStore.getState().activeValues[SUBJECT]).toEqual({});
+  });
+
+  it("counts a subject's points with its boxes, polygons and ratings", () => {
+    act(() => {
+      const s = useStore.getState();
+      s.setRegistry({ [SUBJECT]: DECLARING, other: { description: "one other" } }, UNSTORED);
+      s.add("points", { x: 1, y: 2, subject: SUBJECT, attributes: {} });
+      s.add("points", { x: 3, y: 4, subject: SUBJECT, attributes: {} });
+      s.add("points", { x: 5, y: 6, subject: "other", attributes: {} });
+      s.add("imageAnnotations", { subject: SUBJECT, attributes: {} });
+    });
+    render(<SubjectsPane focused={null} />);
+    expect(screen.getByRole("button", { name: `${SUBJECT}, 3 on this image` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "other, 1 on this image" })).toBeInTheDocument();
   });
 });

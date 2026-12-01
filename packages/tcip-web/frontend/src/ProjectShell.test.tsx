@@ -282,8 +282,8 @@ const imageTime = () => screen.queryByText(/^Image time: /);
 /** The toolbar's Save control, under whichever label it shows. */
 const saveControl = () => screen.getByRole("button", { name: /^(Save|Saved|Saving)$/ });
 
-/** The toolbar's subject control, which names the active subject and counts its shapes. */
-const subjectControl = () => screen.getByRole("button", { expanded: false, name: /\(\d+\)$/ });
+/** The Subjects pane's row of the active subject, which names it and counts its shapes. */
+const subjectControl = () => document.getElementById(SUBJECT_CONTROL_ID);
 
 /** The image stepper's readout of where the image in view stands among the capture's images. */
 const imagePosition = () => screen.getByRole("textbox", { name: "Image position" });
@@ -745,16 +745,14 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
     return subject;
   }
 
-  it("counts none of the image left's shapes on the subject control while its leaving save is held", async () => {
+  it("counts none of the image left's shapes on the Subjects pane's subject while its leaving save is held", async () => {
     const subject = await stepWithLeavingSaveHeld();
 
-    expect(subjectControl()).toHaveTextContent(`${subject}(0)`);
+    expect(subjectControl()).toHaveAccessibleName(`${subject}, 0 on this image`);
   });
 
-  it("lists none of the image left's ratings in the subject menu while its leaving save is held", async () => {
+  it("lists none of the image left's ratings in the Subjects pane while its leaving save is held", async () => {
     await stepWithLeavingSaveHeld(true);
-
-    fireEvent.click(subjectControl());
 
     expect(screen.getByTestId("subject-attributes")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove this rating" })).toBeNull();
@@ -967,12 +965,11 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
 });
 
 describe("ProjectShell a move to another image from a clean canvas", () => {
-  it("adds no rating from the subject menu before the next image's labels land", async () => {
+  it("adds no rating from the Subjects pane before the next image's labels land", async () => {
     await mountOnCapture();
     holdNextLoad();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     await settle();
-    fireEvent.click(subjectControl());
 
     fireEvent.click(screen.getByRole("button", { name: "Add rating" }));
     await settle();
@@ -1163,9 +1160,8 @@ describe("ProjectShell an Edit's save landing after a return to the Annotate tab
     within(screen.getByRole("group", { name: "Tool" })).getByRole("button", { pressed: true })
       .textContent;
 
-  /** The subject the toolbar names as active, without its count. */
-  const toolbarSubject = () =>
-    document.getElementById(SUBJECT_CONTROL_ID)?.textContent?.replace(/\(\d+\)$/, "");
+  /** The subject the Subjects pane names as active, with its count. */
+  const toolbarSubject = () => subjectControl()?.getAttribute("aria-label");
 
   /** The edited proposal as `served` holds it. */
   const editedIn = (served: ServedProposals) => {

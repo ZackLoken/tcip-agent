@@ -16,8 +16,7 @@ import { notifyCanvasStateRequest } from "@/lib/canvasSync";
 import { dismissLabel } from "@/lib/dismissLabel";
 import type { LoadedImage } from "@/lib/imageLoader";
 import { CUT_MISSES_REFUSAL } from "@/lib/polygonGeometry";
-import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
-import type { ReviewItem } from "@/lib/reviewItems";
+import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import {
   CASING,
   FLAG_MARK,
@@ -182,9 +181,7 @@ vi.mock("@/components/Canvas/CanvasStage", async () => {
     },
   };
 });
-vi.mock("@/components/AnnotateToolbar", async () => {
-  const { SUBJECT_CONTROL_ID } =
-    await vi.importActual<typeof import("@/lib/registrySave")>("@/lib/registrySave");
+vi.mock("@/components/AnnotateToolbar", () => {
   return {
     AnnotateToolbar: (props: {
       bandChoice: BandChoice;
@@ -198,7 +195,6 @@ vi.mock("@/components/AnnotateToolbar", async () => {
       view: AnnotateView;
       onView: (next: AnnotateView) => void;
       predictionsAvailable: boolean;
-      focused: ReviewItem | null;
     }) => (
       <div
         data-testid="toolbar"
@@ -210,11 +206,6 @@ vi.mock("@/components/AnnotateToolbar", async () => {
         data-view-proposals={props.view.proposals}
         data-view-predictions={props.view.predictions}
         data-predictions-available={props.predictionsAvailable}
-        data-focused={
-          props.focused?.kind === "annotation"
-            ? `annotation ${props.focused.shape} ${props.focused.ref}`
-            : (props.focused?.kind ?? "")
-        }
       >
         <button onClick={() => props.onComplete(true)}>toolbar-complete</button>
         <button onClick={props.onCancelSave}>toolbar-cancel-save</button>
@@ -228,7 +219,7 @@ vi.mock("@/components/AnnotateToolbar", async () => {
         >
           toolbar-view-predictions
         </button>
-        <button id={SUBJECT_CONTROL_ID}>toolbar-subject</button>
+        <button>toolbar-control</button>
       </div>
     ),
   };
@@ -1270,20 +1261,6 @@ describe("AnnotateTab image states", () => {
   });
 });
 
-describe("AnnotateTab focused item", () => {
-  it("hands the focused box to the toolbar, whose value row sets its attribute values", async () => {
-    useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
-    render(<AnnotateTab />);
-    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
-    await flush();
-    expect(screen.getByTestId("toolbar")).toHaveAttribute("data-focused", "");
-
-    act(addBox);
-    clickCanvas(30, 30);
-    expect(screen.getByTestId("toolbar")).toHaveAttribute("data-focused", "annotation box 0");
-  });
-});
-
 describe("AnnotateTab legend keyboard access", () => {
   it("opens the legend by keyboard and reaches a subject row on the following Tab", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
@@ -1402,7 +1379,7 @@ describe("AnnotateTab entries on the canvas", () => {
     expect(useStore.getState().canvas.failedLoad).toBe(IMG1);
   });
 
-  it("shows a refused new subject first in the strip, and dismissed puts focus on the subject control", async () => {
+  it("shows a refused new subject first in the strip, and dismissed puts focus on the Subjects pane's subject control", async () => {
     await refusedSave(new Error("network down"));
     const stale = LABEL_ANSWERS.registry_stale;
     vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(stale));
@@ -1423,7 +1400,9 @@ describe("AnnotateTab entries on the canvas", () => {
       within(subjectEntry).getByRole("button", { name: /^Dismiss: Could not add the subject/ }),
     );
     expect(onCanvas()).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "toolbar-subject" })).toHaveFocus();
+    const control = document.getElementById(SUBJECT_CONTROL_ID);
+    expect(control).toHaveFocus();
+    expect(screen.getByRole("region", { name: "Subjects" })).toContainElement(control);
   });
 
   it("is dismissed by a control named from its text, taking Reload with it", async () => {
@@ -2626,7 +2605,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
 
     it("takes a digit pressed after a toolbar control was clicked and then the canvas", async () => {
       await mountValued();
-      const control = screen.getByRole("button", { name: "toolbar-subject" });
+      const control = screen.getByRole("button", { name: "toolbar-control" });
       fireEvent.click(control);
       control.focus();
       await dragOnCanvas(100, 100, 160, 220);
@@ -5443,7 +5422,7 @@ describe("AnnotateTab while the canvas holds no document of the image in view", 
     await answerNext();
 
     expect(screen.queryAllByTestId("k-line")).not.toEqual([]);
-    expect(screen.getByTestId("toolbar")).toHaveAttribute("data-focused", "");
+    expect(useStore.getState().canvas.focus).toBeNull();
   });
 
   it("states none of the image left's subject state before the next image's labels land", async () => {
