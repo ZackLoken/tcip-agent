@@ -1,10 +1,12 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { dockWithNotificationsOpen, measureWindow, PANE_FOCUS } from "@/test/dock";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 function Harness({
@@ -27,6 +29,7 @@ function Harness({
         <option>x</option>
       </select>
       <button data-testid="btn">Go</button>
+      <div data-testid="splitter" role="separator" aria-orientation="vertical" />
     </div>
   );
 }
@@ -82,5 +85,39 @@ describe("useKeyboardShortcuts", () => {
     btn.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
 
     expect(onKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a key on a focused splitter to the splitter", () => {
+    const onKey = vi.fn();
+    render(<Harness onKey={onKey} onEnter={vi.fn()} />);
+    const event = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+    screen.getByTestId("splitter").dispatchEvent(event);
+    expect(onKey).not.toHaveBeenCalled();
+  });
+
+  it("leaves a key the control it reached already acted on", () => {
+    const onKey = vi.fn();
+    render(<Harness onKey={onKey} onEnter={vi.fn()} />);
+    const btn = screen.getByTestId("btn");
+    btn.addEventListener("keydown", (e) => e.preventDefault());
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+    expect(onKey).not.toHaveBeenCalled();
+  });
+
+  it("keeps the arrow keys on a docked pane's splitter from the editor's shortcuts", async () => {
+    measureWindow();
+    const onArrow = vi.fn();
+    function Editor() {
+      useKeyboardShortcuts([{ keys: "ArrowLeft", action: onArrow }]);
+      return dockWithNotificationsOpen();
+    }
+    render(<Editor />);
+    await PANE_FOCUS.panel();
+    const splitter = screen.getByRole("separator");
+    splitter.focus();
+    splitter.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }),
+    );
+    expect(onArrow).not.toHaveBeenCalled();
   });
 });

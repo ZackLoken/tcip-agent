@@ -11,8 +11,6 @@ import { stateSocket } from "@/api/ws";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { ProjectPicker } from "@/components/ProjectPicker";
-import { StatusBar } from "@/components/StatusBar";
-import { TerminalRail } from "@/components/TerminalRail";
 import { tabButtonId, tabPanelId } from "@/components/TopBar";
 import { useActiveTabSync } from "@/hooks/useActiveTabSync";
 import { useJobListings } from "@/hooks/useJobListings";
@@ -76,8 +74,8 @@ function TabFallback() {
 
 /**
  * Everything that runs on behalf of a project: the state socket and its snapshot adoption, the
- * agent's panel events, the job listings, the registry hydration, the session end, the agent
- * rail, the status bar and the tabs.
+ * agent's panel events, the job listings, the registry hydration, the session end and the active
+ * tab's body.
  */
 export function ProjectShell() {
   const activeTab = useStore((s) => s.gui.active_tab);
@@ -227,24 +225,17 @@ export function ProjectShell() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* The agent rail docks to the right; the tabs are its canvas, driven through the
-          MCP panel channel. */}
-      <div className="flex-1 flex min-h-0">
-        <div className="flex-1 flex flex-col min-w-0 min-h-0">
-          <div
-            id={tabPanelId(activeTab)}
-            role="tabpanel"
-            aria-labelledby={tabButtonId(activeTab)}
-            className="flex-1 flex flex-col min-w-0 min-h-0"
-          >
-            <ErrorBoundary resetKey={activeTab}>
-              <Suspense fallback={<TabFallback />}>{tabPanels[activeTab]}</Suspense>
-            </ErrorBoundary>
-          </div>
-        </div>
-        <TerminalRail />
+      <div
+        id={tabPanelId(activeTab)}
+        role="tabpanel"
+        aria-labelledby={tabButtonId(activeTab)}
+        tabIndex={-1}
+        className="flex-1 flex flex-col min-w-0 min-h-0 outline-none"
+      >
+        <ErrorBoundary resetKey={activeTab}>
+          <Suspense fallback={<TabFallback />}>{tabPanels[activeTab]}</Suspense>
+        </ErrorBoundary>
       </div>
-      <StatusBar />
       <HelpOverlay activeTab={activeTab} />
     </div>
   );

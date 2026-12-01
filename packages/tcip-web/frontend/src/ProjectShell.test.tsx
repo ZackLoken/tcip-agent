@@ -65,6 +65,8 @@ vi.mock("@/components/Canvas/CanvasStage", async () => {
 type Page = {
   ProjectShell: typeof import("@/ProjectShell").ProjectShell;
   NotificationsPane: typeof import("@/components/Notifications").NotificationsPane;
+  StatusBar: typeof import("@/components/StatusBar").StatusBar;
+  mountCommandRow: typeof import("@/test/dock").mountCommandRow;
   useStore: typeof import("@/store").useStore;
   load: MockInstance<typeof import("@/api/client").api.annotate.load>;
   save: MockInstance<typeof import("@/api/client").api.annotate.save>;
@@ -95,6 +97,8 @@ async function loadPage(): Promise<Page> {
     inference,
     { metaApi },
     { sessionsApi },
+    { StatusBar },
+    { mountCommandRow },
   ] = await Promise.all([
     import("@/ProjectShell"),
     import("@/components/Notifications"),
@@ -106,6 +110,8 @@ async function loadPage(): Promise<Page> {
     import("@/api/inference"),
     import("@/api/meta"),
     import("@/api/sessions"),
+    import("@/components/StatusBar"),
+    import("@/test/dock"),
   ]);
   const load = answerAnnotateMount();
   const save = vi.spyOn(api.annotate, "save").mockResolvedValue(landed.box);
@@ -118,7 +124,18 @@ async function loadPage(): Promise<Page> {
   vi.spyOn(metaApi, "reports").mockImplementation(pending);
   vi.spyOn(metaApi, "retrospectives").mockImplementation(pending);
   vi.spyOn(sessionsApi, "load").mockImplementation(pending);
-  return { ProjectShell, NotificationsPane, useStore, load, save, proposals, select, nav };
+  return {
+    ProjectShell,
+    NotificationsPane,
+    StatusBar,
+    mountCommandRow,
+    useStore,
+    load,
+    save,
+    proposals,
+    select,
+    nav,
+  };
 }
 
 /** The last socket the page opened for `panel`'s events. */
@@ -156,7 +173,8 @@ const notices = () => page.useStore.getState().notifications.filter((e) => e.kin
  *  produced capture by default, the Annotate tab active, and wait for the labels of the image in
  *  view to load. */
 async function mountOnCapture(project = TEST_PROJECT, selection = RAW_SELECTION) {
-  const { ProjectShell, NotificationsPane, useStore, load } = page;
+  const { ProjectShell, NotificationsPane, StatusBar, mountCommandRow, useStore, load } = page;
+  mountCommandRow();
   useStore.getState().setUser("grower");
   useStore.setState((s) => ({
     openProject: project,
@@ -165,6 +183,7 @@ async function mountOnCapture(project = TEST_PROJECT, selection = RAW_SELECTION)
   render(
     <>
       <ProjectShell />
+      <StatusBar />
       <NotificationsPane />
     </>,
   );
@@ -1333,6 +1352,7 @@ describe("ProjectShell the image in view told to the backend", () => {
     page.useStore.getState().setUser("grower");
     page.useStore.setState((s) => ({ gui: { ...s.gui, active_tab: "annotate" } }));
     try {
+      page.mountCommandRow();
       render(<page.ProjectShell />);
       fireEvent.click(await screen.findByText(valley.record.display_name));
 
