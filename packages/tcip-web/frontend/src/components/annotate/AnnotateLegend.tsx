@@ -71,15 +71,14 @@ export function AnnotateLegend({ reviewing }: { reviewing: boolean }) {
       >
         <h4 className="mb-2 font-semibold text-tcip-fg">Legend</h4>
         {attributes.length > 0 && (
-          <div role="radiogroup" aria-label="Color by" className="mb-3 flex items-center gap-2">
+          <div role="group" aria-label="Color by" className="mb-3 flex items-center gap-2">
             <span className="text-tcip-muted">Color by</span>
             <div className="inline-flex gap-0.5 rounded border border-tcip-border bg-tcip-bg p-0.5">
               {choices.map((choice) => (
                 <button
                   key={choice.colorBy}
                   type="button"
-                  role="radio"
-                  aria-checked={colorBy === choice.colorBy}
+                  aria-pressed={colorBy === choice.colorBy}
                   onClick={() => setColorBy(choice.colorBy)}
                   className={`rounded-[4px] px-2 py-0.5 font-semibold transition-colors ${
                     colorBy === choice.colorBy

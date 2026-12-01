@@ -2692,9 +2692,31 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
 
       const strokes = drawnBoxes().map((r) => r.getAttribute("data-stroke"));
       expect(strokes).toContain(SUBJECT_COLORS[1]);
+      expect(strokes).not.toContain(subjectColor(VALUED_SUBJECT));
       expect(screen.getAllByTestId("k-text").map((t) => t.getAttribute("data-text"))).toContain(
         VALUES[1],
       );
+    });
+
+    it("switches the outlines between subject and attribute value from the legend's Color by", async () => {
+      await mountValued();
+      pressHere("2");
+      await dragOnCanvas(100, 100, 160, 220);
+      await dragOnCanvas(500, 500, 500, 500);
+      const strokes = () => drawnBoxes().map((r) => r.getAttribute("data-stroke"));
+      fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+      const colorBy = screen.getByRole("group", { name: "Color by" });
+
+      fireEvent.click(within(colorBy).getByRole("button", { name: "Subject" }));
+      expect(strokes()).toContain(subjectColor(VALUED_SUBJECT));
+      expect(strokes()).not.toContain(SUBJECT_COLORS[1]);
+
+      fireEvent.click(within(colorBy).getByRole("button", { name: ATTRIBUTE }));
+      expect(within(colorBy).getByRole("button", { name: ATTRIBUTE })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(strokes()).toContain(SUBJECT_COLORS[1]);
     });
   });
 

@@ -21,6 +21,7 @@ import {
   FOCUS_HALO,
   MATCH_COLORS,
   NO_SUBJECT_DRAFT_COLOR,
+  UNSET_VALUE_COLOR,
 } from "@/lib/symbology";
 import { useStore } from "@/store";
 import type { Box, PointShape, Proposal } from "@/store/types";
@@ -601,8 +602,7 @@ describe("buildAnnotateShapes", () => {
     });
     expect(shapes.map((s) => [s.color, s.label])).toEqual([
       [SUBJECT_COLORS[1], values[1]],
-      // The unset color, the --color-tcip-muted token of index.css.
-      ["#a4a89a", null],
+      [UNSET_VALUE_COLOR, null],
     ]);
   });
 });

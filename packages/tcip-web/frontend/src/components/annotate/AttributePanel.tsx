@@ -45,7 +45,7 @@ export function ValueButtons({
               aria-label={`${text}, ${actsOn}`}
               title={pressed ? `${value}: press again to clear` : value}
               onClick={() => onChoose(value)}
-              className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold transition-colors ${
+              className={`flex h-6 items-center gap-1.5 rounded-[4px] px-2 font-semibold ${
                 pressed ? "bg-tcip-accent text-white" : "text-tcip-muted hover:text-tcip-fg"
               }`}
             >
