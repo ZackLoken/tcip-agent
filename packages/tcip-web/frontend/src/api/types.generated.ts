@@ -461,6 +461,7 @@ export interface LaunchPriorityQueuePayload {
   scorer: ScorerSpec;
   budget: number;
   rationale: string;
+  conf: number | null;
 }
 
 export interface SplitChoices {
@@ -1874,6 +1875,7 @@ export interface ReviewQueue {
   total_candidates: number;
   reviewed_skipped: number;
   queue: QueueEntry[];
+  execution: Execution | null;
 }
 
 export interface RunBest {
@@ -1960,6 +1962,7 @@ export type ScaleRead = AnsweredScale | UnansweredScale;
 export interface ScorerEntry {
   name: string;
   values_schema: Record<string, unknown>;
+  reads_detections: boolean;
 }
 
 export interface ScorerSpec {

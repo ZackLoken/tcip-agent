@@ -8,7 +8,8 @@
           "properties": {},
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": true
       },
       {
         "name": "diversity",
@@ -17,7 +18,8 @@
           "properties": {},
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": false
       },
       {
         "name": "combined",
@@ -30,7 +32,8 @@
           "required": ["uncertainty_weight", "diversity_weight"],
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": true
       },
       {
         "name": "typed",
@@ -48,7 +51,8 @@
           "required": ["flag", "weights"],
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": true
       }
     ]
   },
@@ -111,7 +115,8 @@
           "properties": {},
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": true
       },
       {
         "name": "diversity",
@@ -120,7 +125,8 @@
           "properties": {},
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": false
       },
       {
         "name": "combined",
@@ -133,7 +139,8 @@
           "required": ["uncertainty_weight", "diversity_weight"],
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": true
       },
       {
         "name": "stated",
@@ -142,7 +149,8 @@
           "properties": {},
           "title": "ScorerValues",
           "type": "object"
-        }
+        },
+        "reads_detections": false
       }
     ]
   },
@@ -182,7 +190,8 @@
           { "image": "img1.jpg", "score": 0.3, "reference_member": null },
           { "image": "img3.jpg", "score": 0.2, "reference_member": null },
           { "image": "img4.jpg", "score": 0.1, "reference_member": null }
-        ]
+        ],
+        "execution": null
       }
     },
     "project": "/scratch/workspace/valley",
