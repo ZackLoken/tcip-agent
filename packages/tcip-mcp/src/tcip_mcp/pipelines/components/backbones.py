@@ -62,6 +62,7 @@ class BackboneWrapper(nn.Module):
         self.out_channels = out_channels
         self.num_stages = len(out_channels)
         self._feature_keys = feature_keys
+        self._frozen: list[nn.Module] = []
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         """Extract multi-scale features.
@@ -91,69 +92,71 @@ class BackboneWrapper(nn.Module):
         return dict(zip(keys, feats))
 
     def freeze_to(self, stage: int) -> None:
-        """Freeze all parameters up to (exclusive) *stage*.
+        """Freeze every layer up to (exclusive) *stage*, its weights and its statistics.
 
-        ``stage=0`` freezes nothing; ``stage=self.num_stages`` freezes
-        the entire backbone.
+        ``stage=0`` freezes nothing; ``stage=self.num_stages`` freezes the entire backbone. A
+        frozen layer's parameters stop taking gradients and the layer is held in evaluation mode,
+        through this call and every later ``train()``, so its normalization statistics stay as
+        they were and its dropout is inactive; the layers a previous call froze are released.
         """
         if stage <= 0:
-            for p in self.model.parameters():
-                p.requires_grad = True
-            return
-        if stage >= self.num_stages:
-            for p in self.model.parameters():
-                p.requires_grad = False
-            return
-
-        # A model carrying timm-style feature_info can be frozen by stage index;
-        # anything else falls back to freezing a fraction of its named children.
-        if hasattr(self.model, "feature_info"):
-            _freeze_timm_stages(self.model, stage)
+            frozen: list[nn.Module] = []
+        elif stage >= self.num_stages:
+            frozen = [self.model]
+        elif hasattr(self.model, "feature_info"):
+            frozen = _timm_stage_modules(self.model, stage)
         else:
-            _freeze_sequential_fraction(self.model, stage, self.num_stages)
+            frozen = _sequential_fraction_modules(
+                self.model, stage, self.num_stages
+            )
+        for p in self.model.parameters():
+            p.requires_grad = True
+        for module in frozen:
+            for p in module.parameters():
+                p.requires_grad = False
+        self._frozen = frozen
+        self.train(self.training)
+
+    def train(self, mode: bool = True) -> BackboneWrapper:
+        """Set the training mode as ``nn.Module.train`` does, the frozen layers held in evaluation.
+
+        Returns this wrapper.
+        """
+        super().train(mode)
+        for module in self._frozen:
+            module.eval()
+        return self
 
 
-# ---------------------------------------------------------------------------
-# Stage freezing helpers
-# ---------------------------------------------------------------------------
+def _timm_stage_modules(model: nn.Module, freeze_to: int) -> list[nn.Module]:
+    """Return the submodules of a timm backbone up to a feature stage index.
 
-
-def _freeze_timm_stages(model: nn.Module, freeze_to: int) -> None:
-    """Freeze timm backbone up to a feature stage index."""
-    for p in model.parameters():
-        p.requires_grad = True
-    # timm models expose feature_info with reduction info per stage; its shape is a timm runtime
-    # detail nn.Module's stub can't see.
+    A submodule is returned when its qualified name begins with the ``module`` named by one of
+    the first ``freeze_to`` entries of the model's ``feature_info``.
+    """
+    # feature_info's shape is a timm runtime detail nn.Module's stub cannot see.
     fi = cast(Any, model.feature_info)
-    freeze_modules = set()
-    for i in range(min(freeze_to, len(fi))):
-        mod_name = fi[i]["module"]
-        freeze_modules.add(mod_name)
-    for name, param in model.named_parameters():
-        for fm in freeze_modules:
-            if name.startswith(fm):
-                param.requires_grad = False
-                break
+    prefixes = tuple(fi[i]["module"] for i in range(min(freeze_to, len(fi))))
+    return [
+        module
+        for name, module in model.named_modules()
+        if name.startswith(prefixes)
+    ]
 
 
-def _freeze_sequential_fraction(
+def _sequential_fraction_modules(
     model: nn.Module,
     freeze_to: int,
     total: int,
-) -> None:
-    """Freeze first *freeze_to/total* of named children."""
-    for p in model.parameters():
-        p.requires_grad = True
+) -> list[nn.Module]:
+    """Return the first *freeze_to/total* of the model's named children.
+
+    A model whose sole child is a ``ModuleList`` is read one level down, at the list's entries.
+    """
     children = list(model.named_children())
-    # A wrapper whose sole child is a ModuleList keeps its real stages one level
-    # down, so descend to freeze per-stage rather than all-or-nothing. This is
-    # the common shape when an agent wraps its own staged backbone.
     if len(children) == 1 and isinstance(children[0][1], nn.ModuleList):
         children = list(children[0][1].named_children())
     if not children:
         children = list(model.named_modules())
     n_freeze = len(children) * freeze_to // total
-    for i, (_, module) in enumerate(children):
-        if i < n_freeze:
-            for p in module.parameters():
-                p.requires_grad = False
+    return [module for _, module in children[:n_freeze]]
