@@ -1,11 +1,13 @@
 import type { StateCreator } from "zustand";
 
+import { openPane, TERMINAL } from "@/lib/dock";
 import type { AppState } from "@/store/appState";
 
 export interface PendingTerminalMessageSlice {
   /** Requests staged for the agent terminal, oldest first, until the backend admits them. */
   pendingTerminalMessages: string[];
-  /** Open the agent rail and stage `text` behind the requests already staged. */
+  /** Open the agent terminal's pane, leaving it open when it is, and stage `text` behind the
+   *  requests already staged. */
   sendToAgentTerminal: (text: string) => void;
   /** Drop the `count` oldest staged requests, which the backend admitted. */
   dropAdmittedTerminalMessages: (count: number) => void;
@@ -21,7 +23,7 @@ export const createPendingTerminalMessageSlice: StateCreator<
 > = (set, get) => ({
   pendingTerminalMessages: [],
   sendToAgentTerminal: (text) => {
-    get().setTerminalOpen(true);
+    openPane(get().dockModel, TERMINAL);
     set({ pendingTerminalMessages: [...get().pendingTerminalMessages, text] });
   },
   dropAdmittedTerminalMessages: (count) =>

@@ -8,10 +8,10 @@ import { createCanvasSlice, focusContext } from "@/store/slices/canvas";
 import { createGuiSlice } from "@/store/slices/gui";
 import { createJobListingsSlice, NO_JOB_LISTINGS } from "@/store/slices/jobListings";
 import { createNotificationsSlice } from "@/store/slices/notifications";
+import { createPanesSlice } from "@/store/slices/panes";
 import { createPendingTerminalMessageSlice } from "@/store/slices/pendingTerminalMessage";
 import { createProjectOpenSlice } from "@/store/slices/projectOpen";
 import { createRegistryStatusSlice } from "@/store/slices/registryStatus";
-import { createTerminalOpenSlice } from "@/store/slices/terminalOpen";
 import { createUserSlice } from "@/store/slices/user";
 
 export type { AppState } from "@/store/appState";
@@ -29,7 +29,7 @@ export const useStore = create<AppState>()((...a) => ({
   ...createRegistryStatusSlice(...a),
   ...createAgentActivitySlice(...a),
   ...createNotificationsSlice(...a),
-  ...createTerminalOpenSlice(...a),
+  ...createPanesSlice(...a),
   ...createPendingTerminalMessageSlice(...a),
   ...createUserSlice(...a),
   ...createProjectOpenSlice(...a),
