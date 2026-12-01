@@ -16,8 +16,8 @@ import pytest
 import tcip_store as ts
 from tcip_store.file_backend import (
     _DATABASE_SIDECARS,
-    DATABASE_FILENAME,
     database_file,
+    database_roots,
 )
 from tcip_store.sqlite_backend import encode_parts
 
@@ -101,12 +101,10 @@ def remove_database(root: str | Path, *, keep: tuple[str, ...] = ()) -> Path:
 def remove_databases_under(tree: Path) -> list[Path]:
     """Remove every store database at or under ``tree``, with each file beside it.
 
-    Releases nothing. Returns the database paths removed, ``tree``'s own first when it has one.
+    The roots are those :func:`~tcip_store.file_backend.database_roots` finds. Releases nothing.
+    Returns the database paths removed.
     """
-    found = sorted(
-        tree.rglob(DATABASE_FILENAME), key=lambda path: len(path.parts)
-    )
-    return [remove_database(path.parent.parent) for path in found]
+    return [remove_database(root) for root in database_roots(tree)]
 
 
 LOST_ADVICE = (

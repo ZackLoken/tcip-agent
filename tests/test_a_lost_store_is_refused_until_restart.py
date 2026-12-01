@@ -94,7 +94,7 @@ def test_every_operation_on_a_held_root_whose_files_are_gone_is_refused_and_buil
     """
     root = tmp_path / "held"
     database = _lost(backend, root)
-    database.parent.rmdir()
+    shutil.rmtree(database.parent)
 
     with pytest.raises(ts.StoreError) as refused:
         OPERATIONS[operation](_key(root))
@@ -185,8 +185,8 @@ def test_a_root_under_a_held_root_whose_database_is_gone_is_refused_and_marks_it
 class _FailingRead(SqliteBackend):
     """A backend whose next record read raises ``failure`` once, when one is set.
 
-    The error is built by hand: issue 664's physical-drive runs are the evidence that a removed
-    volume raises the driver's I/O family on a held connection.
+    The error is built by hand: issue 664's virtual-disk and physical-drive runs are the evidence
+    that a removed volume raises the driver's I/O family on a held connection.
     """
 
     def __init__(self) -> None:
@@ -200,22 +200,27 @@ class _FailingRead(SqliteBackend):
         return super()._stored(conn, key)
 
 
+@pytest.mark.parametrize(
+    ("code", "name"),
+    [(8714, "SQLITE_IOERR_IN_PAGE"), (266, "SQLITE_IOERR_READ")],
+)
 def test_an_i_o_error_on_a_held_root_marks_it_and_every_later_operation_is_refused(
-    tmp_path: Path,
+    tmp_path: Path, code: int, name: str
 ) -> None:
     """A driver error of the I/O family on a held root's read is refused as a lost store.
 
-    The error is injected by hand (``_FailingRead``), extended code 8714, the in-page read error a
-    removed volume raised in the physical-drive and virtual-disk runs; the store's own files are
-    untouched, so every later operation, refused, would otherwise read.
+    The error is injected by hand (``_FailingRead``) with the extended code a removed volume
+    raised on a held connection: 8714, the in-page read error, on the virtual disks, and 266, the
+    read error, on the physical drive. The store's own files are untouched, so every later
+    operation, refused, would otherwise read.
     """
     failing = ts.bind(_FailingRead())
     try:
         root = tmp_path / "held"
         key = _held(root)
         error = sqlite3.OperationalError("disk I/O error")
-        error.sqlite_errorcode = 8714
-        error.sqlite_errorname = "SQLITE_IOERR_IN_PAGE"
+        error.sqlite_errorcode = code
+        error.sqlite_errorname = name
         failing.failure = error
 
         with pytest.raises(ts.StoreError) as refused:
