@@ -17,7 +17,7 @@ pytest.importorskip("timm")
 pytest.importorskip("torchvision")
 
 import torch  # noqa: E402
-from timm.layers import DropPath  # noqa: E402
+from timm.layers import DropPath, EvoNorm2dB0  # noqa: E402
 from torch import nn  # noqa: E402
 
 from tcip_mcp.pipelines.components.backbones import BackboneWrapper  # noqa: E402
@@ -152,6 +152,17 @@ INTERMEDIATE = Case(
 )
 """torchvision's ResNet-18 in an ``IntermediateLayerGetter`` returning ``layer1`` to
 ``layer4``."""
+NASNET = Case(
+    lambda: timm_backbone("nasnetalarge", out_indices=(0, 1, 2, 3, 4)),
+    stages=5,
+    inner="body",
+    parts=1,
+    frozen={0: [], 1: ["conv0"], 2: ["conv0", "cell_stem_0"]},
+)
+"""timm's NASNet-A-Large behind a ``FeatureHookNet``, returning ``conv0``, the activation inside
+``cell_stem_1``, ``reduction_cell_0`` and ``reduction_cell_1``, and the final ``act`` of the
+network, a name that ends many longer ones. Depths 3 and 4 end inside a cell, which is then part
+frozen, so only the first two depths are stated."""
 CASES = {
     "resnet18": RESNET18,
     "convnext": CONVNEXT,
@@ -160,6 +171,7 @@ CASES = {
     "vit_getter": VIT,
     "pit_hook": PIT,
     "torchvision_getter": INTERMEDIATE,
+    "nasnet_hook": NASNET,
 }
 
 SWIN = dict(
@@ -242,12 +254,12 @@ class _Headed(nn.Module):
         return self.head(last.mean((1, 2) if self.channels_last else (2, 3)))
 
 
-def _frozen_and_stepped(model: _Headed) -> None:
-    """Freeze ``model``'s whole backbone and take :data:`STEPS` SGD steps over one batch.
+def _frozen_and_stepped(model: _Headed, depth: int) -> None:
+    """Freeze ``model`` to ``depth`` and take :data:`STEPS` SGD steps over one batch.
 
     The model is put in training mode before each step, as a train loop does.
     """
-    apply_stage_freeze(model, FREEZE_BACKBONE)
+    apply_stage_freeze(model, depth)
     optimizer = torch.optim.SGD(
         [p for p in model.parameters() if p.requires_grad], lr=0.1
     )
@@ -306,7 +318,7 @@ def test_a_wholly_frozen_swin_keeps_its_drop_path_training_and_its_state() -> (
     for d in drop_paths:
         d.register_forward_pre_hook(lambda m, _args: seen.append(m.training))
 
-    _frozen_and_stepped(model)
+    _frozen_and_stepped(model, FREEZE_BACKBONE)
 
     assert seen == [True] * (STEPS * len(drop_paths))
     assert _unchanged(model.backbone, initial)
@@ -335,10 +347,85 @@ def test_a_wholly_frozen_beit_keeps_its_attention_dropout_and_its_state() -> (
     assert gated and all(m.attn_drop.p > 0 for m in gated)
     initial = _state(model.backbone)
 
-    _frozen_and_stepped(model)
+    _frozen_and_stepped(model, FREEZE_BACKBONE)
 
     x = torch.rand(2, 3, 32, 32)
     with torch.no_grad():
         first, second = model.backbone(x)["s1"], model.backbone(x)["s1"]
     assert not torch.equal(first, second)
     assert _unchanged(model.backbone, initial)
+
+
+def _evonorm_resnet() -> _Headed:
+    """Return a timm ResNet-18 built on EvoNorm-B0 normalization under a linear head.
+
+    EvoNorm-B0 is a plain module, not a batch norm, that writes its ``running_var`` in a
+    training-mode forward.
+    """
+    return _Headed(
+        timm_backbone(
+            "resnet18", out_indices=(1, 2, 3, 4), norm_layer=EvoNorm2dB0
+        ),
+        channels_last=False,
+    )
+
+
+def _buffers(backbone: BackboneWrapper) -> dict[str, torch.Tensor]:
+    """Return a copy of every buffer of ``backbone`` by name."""
+    return {n: b.detach().clone() for n, b in backbone.named_buffers()}
+
+
+def _layer_of(buffer: str) -> str:
+    """Return the first-level layer of the wrapped model a buffer named ``buffer`` lies in."""
+    return buffer.removeprefix("model.").split(".")[0]
+
+
+@pytest.mark.parametrize("depth", [4, 2])
+def test_a_frozen_evonorm_layer_keeps_every_buffer_it_held(depth: int) -> None:
+    """Training-mode steps leave each buffer under a frozen layer at its freeze-time value.
+
+    At depth 2 the layers it leaves training must see their ``running_var`` move, so the test
+    would fail if EvoNorm never wrote one.
+    """
+    torch.manual_seed(0)
+    model = _evonorm_resnet()
+    initial = _buffers(model.backbone)
+    assert initial and all(n.endswith("running_var") for n in initial)
+
+    _frozen_and_stepped(model, depth)
+
+    frozen = {
+        layer
+        for layer, flags in _layers(model.backbone.model, 1).items()
+        if flags == {False}
+    }
+    after = _buffers(model.backbone)
+    held = [n for n in initial if _layer_of(n) in frozen]
+    free = [n for n in initial if _layer_of(n) not in frozen]
+    assert held and all(torch.equal(after[n], initial[n]) for n in held)
+    assert all(not torch.equal(after[n], initial[n]) for n in free)
+    assert bool(free) == (depth < 4)
+
+
+def test_a_released_evonorm_layer_updates_its_statistics_again() -> None:
+    """A shallower depth releases a layer's buffers: its ``running_var`` moves in the next steps.
+
+    The backbone is frozen whole, then to depth 2, then to none. After each, the layers the depth
+    freezes keep what they held and every other layer's ``running_var`` changed.
+    """
+    torch.manual_seed(0)
+    model = _evonorm_resnet()
+    for depth, frozen_layers in [
+        (4, {"conv1", "bn1", "layer1", "layer2", "layer3", "layer4"}),
+        (2, {"conv1", "bn1", "layer1", "layer2"}),
+        (0, set()),
+    ]:
+        before = _buffers(model.backbone)
+        _frozen_and_stepped(model, depth)
+        after = _buffers(model.backbone)
+        for name in before:
+            moved = not torch.equal(after[name], before[name])
+            assert moved == (_layer_of(name) not in frozen_layers), (
+                depth,
+                name,
+            )

@@ -31,11 +31,14 @@ Constructing the backbone, ``out_indices`` included, is the caller's choice::
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
 from torch.nn.modules.batchnorm import _NormBase
+
+if TYPE_CHECKING:
+    from torch.utils.hooks import RemovableHandle
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +67,7 @@ class BackboneWrapper(nn.Module):
         self.num_stages = len(out_channels)
         self._feature_keys = feature_keys
         self._held: list[nn.Module] = []
+        self._restorers: list[RemovableHandle] = []
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         """Extract multi-scale features.
@@ -105,12 +109,18 @@ class BackboneWrapper(nn.Module):
         carries raises ``ValueError``. Any other backbone freezes ``stage / num_stages`` of its
         children, or of a sole ``ModuleList``'s entries.
 
-        A frozen layer's parameters stop taking gradients, and each frozen normalization layer
-        that tracks running statistics (batch norm, instance norm and their subclasses) is held
-        in evaluation mode, itself alone, through this call and every later ``train()``, so those
-        statistics stay as they were; every other frozen module, dropout and drop-path among
-        them, keeps the mode ``train()`` gives it. The layers a previous call froze are released.
+        Nothing stored in a frozen layer changes. Its parameters stop taking gradients; each
+        frozen normalization layer that tracks running statistics (batch norm, instance norm and
+        their subclasses) is held in evaluation mode, itself alone, through this call and every
+        later ``train()``, so it normalizes with the statistics it holds; every other frozen
+        module that directly owns a buffer keeps the mode ``train()`` gives it and has each of
+        its buffers put back to its value at this call after every forward. Dropout and drop-path
+        keep the mode ``train()`` gives them. The layers a previous call froze are released, and
+        a layer's buffers move again from the call that releases it.
         """
+        for handle in self._restorers:
+            handle.remove()
+        self._restorers = []
         if stage <= 0:
             frozen: list[nn.Module] = []
         elif stage >= self.num_stages:
@@ -133,6 +143,12 @@ class BackboneWrapper(nn.Module):
             for module in frozen
             if isinstance(module, _NormBase) and module.track_running_stats
         ]
+        self._restorers = [
+            module.register_forward_hook(_BufferRestorer(module))
+            for module in frozen
+            if module not in self._held
+            and next(module.buffers(recurse=False), None) is not None
+        ]
         self.train(self.training)
 
     def train(self, mode: bool = True) -> BackboneWrapper:
@@ -147,6 +163,38 @@ class BackboneWrapper(nn.Module):
         return self
 
 
+class _BufferRestorer:
+    """A forward hook putting a module's buffers back to the values they held when it was built.
+
+    ``module``'s own buffers are copied at construction; after each forward, one that differs
+    from its copy (in value or shape) is replaced by a fresh copy of it, and one that does not is
+    left alone.
+    """
+
+    def __init__(self, module: nn.Module) -> None:
+        self._held = {
+            name: buffer.detach().clone()
+            for name, buffer in module.named_buffers(recurse=False)
+        }
+
+    def __call__(
+        self, module: nn.Module, args: tuple[object, ...], output: object
+    ) -> None:
+        for name, held in self._held.items():
+            current = getattr(module, name)
+            held = (
+                held
+                if current is None
+                else held.to(device=current.device, dtype=current.dtype)
+            )
+            if (
+                current is None
+                or current.shape != held.shape
+                or not torch.equal(current, held)
+            ):
+                setattr(module, name, held.clone())
+
+
 def _returned_stage_names(model: nn.Module) -> list[str]:
     """Return the module names ``model`` says it returns the outputs of."""
     # feature_info and return_layers are runtime attributes nn.Module's stub cannot see.
@@ -156,21 +204,22 @@ def _returned_stage_names(model: nn.Module) -> list[str]:
     return list(cast(Any, model).return_layers)
 
 
-def _position_of(name: str, position: dict[str, int]) -> int:
+def _position_of(name: str, position: dict[str, int], wrapper: str) -> int:
     """Return the position in ``position`` of the module a stage's ``name`` refers to.
 
-    A module is found by its name, or by the name with its dots written as underscores (timm's
-    flattened containers), exactly or as the end of one longer name (a wrapped model's own). A
-    name matching no module, or several, raises ``ValueError``.
+    A module is found by the name, then by the name with its dots written as underscores (timm's
+    flattened containers), each as it stands and then beneath ``wrapper``, the sole child a model
+    wraps its own in (``""`` when it wraps none). A name no module carries raises ``ValueError``.
     """
-    for spelling in (name, name.replace(".", "_")):
-        if spelling in position:
-            return position[spelling]
-        ends = [n for n in position if n.endswith(f".{spelling}")]
-        if len(ends) == 1:
-            return position[ends[0]]
+    spellings = (name, name.replace(".", "_"))
+    for candidate in (
+        *spellings,
+        *(f"{wrapper}.{s}" for s in spellings if wrapper),
+    ):
+        if candidate in position:
+            return position[candidate]
     raise ValueError(
-        f"no one module of the backbone is named {name!r}, a stage it returns"
+        f"no module of the backbone is named {name!r}, a stage it returns"
     )
 
 
@@ -185,8 +234,11 @@ def _modules_through_returned_stage(
     """
     modules = list(model.named_modules())
     position = {name: i for i, (name, _) in enumerate(modules)}
+    children = [name for name, _ in model.named_children()]
+    wrapper = children[0] if len(children) == 1 else ""
     at = sorted(
-        _position_of(n, position) for n in _returned_stage_names(model)
+        _position_of(n, position, wrapper)
+        for n in _returned_stage_names(model)
     )
     target = modules[at[stage - 1]][0]
     end = max(
