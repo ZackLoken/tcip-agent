@@ -14,6 +14,7 @@ import { api } from "@/api/client";
 import { messageOf, readRefusalText } from "@/api/http";
 import { type ProjectsListing, READ, type ReadProject, UNREAD } from "@/api/types.generated";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CommandButton } from "@/components/MenuButton";
 import { NotificationItem } from "@/components/Notifications";
 import { SeasonRail } from "@/components/SeasonRail";
 import { UNSET_GLYPH } from "@/lib/glyphs";
@@ -32,7 +33,11 @@ import { isAnnotatorName, selectAnnotatorNamed } from "@/store/slices/user";
 function selectCard(p: ReadProject) {
   const { patchOpenChoice, releaseNotification } = useStore.getState();
   const d = defaultDate(p.tree.captures);
-  patchOpenChoice({ projectId: p.record.id, date: d, ...choiceForDate(p.tree, d, null) });
+  patchOpenChoice({
+    projectId: p.record.id,
+    date: d,
+    ...choiceForDate(p.tree, d, { subject: null, bucket: null }),
+  });
   releaseNotification(openKey(p.record.id));
 }
 
@@ -196,6 +201,17 @@ function RenameDialog({
  *  project the agent creates appears without a reload; the owner's figure. */
 export const LISTING_REFRESH_MS = 2000;
 
+/** Why Open cannot open a project now, or null when it can: one opening already, no name entered
+ *  yet, or the project is the open one and holds no images. */
+function openRefusal(opening: boolean, named: boolean, nothingToOpen: boolean): string | null {
+  if (opening) return "A project is opening.";
+  if (!named) return "Enter your name above to open a project.";
+  if (nothingToOpen) {
+    return "This project is open and has no images yet. Ask the agent in the terminal to add images.";
+  }
+  return null;
+}
+
 function relativeTime(epochSeconds: number): string {
   const deltaMs = Date.now() - epochSeconds * 1000;
   const mins = Math.round(deltaMs / 60000);
@@ -230,7 +246,7 @@ export function ProjectPicker() {
   }
 
   function chooseDate(p: ReadProject, newDate: string | null) {
-    patchOpenChoice({ date: newDate, ...choiceForDate(p.tree, newDate, subject) });
+    patchOpenChoice({ date: newDate, ...choiceForDate(p.tree, newDate, { subject, bucket }) });
   }
 
   function showListing(res: ProjectsListing) {
@@ -485,28 +501,18 @@ export function ProjectPicker() {
                         entryKey={openKey(record.id)}
                         afterDismiss={() => document.getElementById(`open-${index}`)?.focus()}
                       />
-                      {nothingToOpen && (
-                        <span
-                          id={`nothing-to-open-${index}`}
-                          className="text-[13px] text-tcip-muted"
-                        >
-                          This project is open and has no images yet. Ask the agent in the terminal
-                          to add images.
-                        </span>
-                      )}
                       <div className="flex items-center gap-2 flex-wrap">
-                        <button
+                        <CommandButton
                           id={`open-${index}`}
                           className="tcip-btn-primary flex-1"
-                          disabled={opening || !draftNamed || nothingToOpen}
-                          aria-describedby={nothingToOpen ? `nothing-to-open-${index}` : undefined}
+                          disabledReason={openRefusal(opening, draftNamed, nothingToOpen)}
                           onClick={() => {
                             commitName();
                             void startOpen(p, date, subject, bucket).then(refetch);
                           }}
                         >
                           {opening ? "Opening…" : "Open"}
-                        </button>
+                        </CommandButton>
                         <fieldset disabled={!annotatorNamed} className="contents">
                           <button
                             type="button"
@@ -524,6 +530,11 @@ export function ProjectPicker() {
                           </button>
                         </fieldset>
                       </div>
+                      {openRefusal(opening, draftNamed, nothingToOpen) && (
+                        <span aria-hidden="true" className="text-[13px] text-tcip-muted">
+                          {openRefusal(opening, draftNamed, nothingToOpen)}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

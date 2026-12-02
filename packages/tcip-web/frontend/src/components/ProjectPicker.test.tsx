@@ -238,12 +238,32 @@ describe("ProjectPicker", () => {
     fireEvent.click(await screen.findByText(VALLEY.record.display_name));
     const field = screen.getByLabelText("Your name");
     fireEvent.change(field, { target: { value: "   " } });
-    expect(screen.getByRole("button", { name: "Open" })).toBeDisabled();
+    const open = screen.getByRole("button", { name: "Open" });
+    expect(open).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Rename…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove…" })).toBeDisabled();
     expect(field).toHaveAccessibleDescription(/Enter your name/);
     fireEvent.keyDown(field, { key: "Enter" });
     expect(useStore.getState().user).toBe("");
+    fireEvent.click(open);
+    expect(api.projects.open).not.toHaveBeenCalled();
+  });
+
+  it("says at a disabled Open why, reachable from the keyboard and shown beside it", async () => {
+    vi.mocked(api.projects.list).mockResolvedValue(LISTING);
+    useStore.getState().setUser("");
+    render(<ProjectPicker />);
+
+    fireEvent.click(await screen.findByText(VALLEY.record.display_name));
+    const open = screen.getByRole("button", { name: "Open" });
+    const why = "Enter your name above to open a project.";
+    expect(open).not.toBeDisabled();
+    open.focus();
+    expect(open).toHaveFocus();
+    expect(open).toHaveAccessibleDescription(why);
+    const shown = screen.getAllByText(why).filter((e) => !e.matches(".sr-only"));
+    expect(shown).toHaveLength(1);
+    expect(shown[0].parentElement).toContainElement(open);
   });
 
   it("keeps a typed name a draft until Enter commits it, and the open button then reads it", async () => {
@@ -256,7 +276,7 @@ describe("ProjectPicker", () => {
     fireEvent.change(field, { target: { value: "j" } });
     expect(useStore.getState().user).toBe("");
     expect(screen.getByRole("button", { name: "Rename…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).not.toHaveAttribute("aria-disabled");
 
     fireEvent.keyDown(field, { key: "Enter" });
     expect(useStore.getState().user).toBe("j");
@@ -530,7 +550,7 @@ describe("ProjectPicker", () => {
     await screen.findByText(VALLEY.record.display_name);
     await waitFor(() => expect(useStore.getState().openChoice.projectId).toBe(VALLEY.record.id));
     expect(api.projects.open).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("lists the open project whose record will not read as an unread card and selects none", async () => {
@@ -565,7 +585,7 @@ describe("ProjectPicker", () => {
 
     expect(screen.getByText(hill.image_count.problem)).toBeInTheDocument();
     expect(screen.queryByText(/\[object Object\]/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("keeps the project the person chose over the preselection", async () => {
