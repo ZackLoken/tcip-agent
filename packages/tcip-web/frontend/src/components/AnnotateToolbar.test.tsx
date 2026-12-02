@@ -15,11 +15,10 @@ import { api } from "@/api/client";
 import { resultsApi } from "@/api/inference";
 import type { ImageBands, ScorerEntry } from "@/api/types.generated";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
-import { HelpOverlay } from "@/components/HelpOverlay";
 import { useBandSelection } from "@/hooks/useBandSelection";
 import { NO_BAND_CHOICE, type BandChoice } from "@/lib/bandSelection";
 import { useStore } from "@/store";
-import type { AnnotateView, SubjectState } from "@/store/types";
+import type { SubjectState } from "@/store/types";
 import { ANNOTATE_ANSWERS, loadOf } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
 import { REGISTERED_MODELS } from "@/test/deliveryRecords";
@@ -68,16 +67,10 @@ function renderToolbar(
     proposing?: boolean;
     onPhrase?: (phrase: string) => void;
     onPropose?: () => void;
-    view?: AnnotateView;
-    onView?: (next: AnnotateView) => void;
-    predictionsAvailable?: boolean;
   },
 ) {
   render(
     <AnnotateToolbar
-      view={extra?.view ?? { proposals: true, predictions: true }}
-      onView={extra?.onView ?? (() => {})}
-      predictionsAvailable={extra?.predictionsAvailable ?? false}
       onSave={() => {}}
       onCancelSave={extra?.onCancelSave ?? (() => {})}
       saveDisabled={false}
@@ -241,33 +234,6 @@ describe("AnnotateToolbar draw mode", () => {
     expect(screen.queryByRole("button", { name: "Editor" })).toBeNull();
   });
 
-  it("the View menu toggles labels, proposals and predictions, the last only with a bucket", () => {
-    const onView = vi.fn();
-    renderToolbar(NO_BAND_CHOICE, { onView });
-    fireEvent.click(screen.getByRole("button", { name: "View" }));
-    const items = screen.getByRole("menu").querySelectorAll("button");
-    expect(Array.from(items, (item) => item.textContent)).toEqual([
-      "Labels",
-      "Proposals",
-      "Predictions",
-    ]);
-    expectBlocked(
-      screen.getByRole("menuitemcheckbox", { name: "Predictions" }),
-      "Choose predictions on the project card",
-    );
-
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Labels" }));
-    expect(useStore.getState().annotateUi.visible).toBe(false);
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Proposals" }));
-    expect(onView).toHaveBeenCalledWith({ proposals: false, predictions: true });
-
-    cleanup();
-    renderToolbar(NO_BAND_CHOICE, { onView, predictionsAvailable: true });
-    fireEvent.click(screen.getByRole("button", { name: "View" }));
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Predictions" }));
-    expect(onView).toHaveBeenLastCalledWith({ proposals: true, predictions: false });
-  });
-
   it("groups the tools and prompt, the editing menus and Save, and the image controls", () => {
     renderToolbar();
     const row = screen.getByRole("group", { name: "Tool" }).parentElement!;
@@ -338,18 +304,6 @@ describe("AnnotateToolbar subject and values", () => {
     expect(screen.queryByRole("button", { name: new RegExp(SERVED_NAME) })).toBeNull();
     expect(screen.queryByRole("group", { name: declared })).toBeNull();
     expect(screen.queryByRole("button", { name: /unset/ })).toBeNull();
-  });
-});
-
-describe("AnnotateToolbar Help", () => {
-  it("opens help from its Help button", () => {
-    render(<HelpOverlay activeTab="annotate" />);
-    renderToolbar();
-    fireEvent.click(screen.getByRole("button", { name: "Help" }));
-    expect(useStore.getState().helpOpen).toBe(true);
-    expect(screen.getByRole("dialog", { name: "Shortcuts" })).toHaveTextContent(
-      "Draw a box (box mode)",
-    );
   });
 });
 
@@ -695,16 +649,14 @@ describe("AnnotateToolbar on one line", () => {
     tools: 232,
     prompt: 89,
     edit: 46,
-    view: 51,
     save: 63,
     bands: 120,
     name: 295,
     images: 153,
     complete: 75,
-    help: 53,
     more: 56,
   };
-  const COMPACT: Record<string, number> = { tools: 96, name: 230, help: 30 };
+  const COMPACT: Record<string, number> = { tools: 96, name: 230 };
   /** Prompt armed, its phrase box, Find and Propose beside the toggle. */
   const ARMED_PROMPT = 400;
   let rowWidth = 0;
@@ -714,7 +666,6 @@ describe("AnnotateToolbar on one line", () => {
   function compact(el: HTMLElement): boolean {
     const key = el.dataset.fit;
     if (key === "tools") return !el.textContent?.includes("Point");
-    if (key === "help") return el.textContent === "?";
     if (key === "name") return !!el.querySelector<HTMLElement>("span[title]")?.style.maxWidth;
     return false;
   }
@@ -779,13 +730,9 @@ describe("AnnotateToolbar on one line", () => {
   function taken(): string[] {
     const name = currentName();
     const steps: [string, boolean][] = [
-      ["help", screen.getByRole("button", { name: "Help" }).textContent === "?"],
       ["tools", screen.getByRole("button", { name: "Point" }).textContent === ""],
       ["name", !!screen.getByTitle(name).style.maxWidth],
-      ...["prompt", "bands", "images", "edit", "view"].map((key): [string, boolean] => [
-        key,
-        !onRow(key),
-      ]),
+      ...["prompt", "bands", "images", "edit"].map((key): [string, boolean] => [key, !onRow(key)]),
     ];
     return steps
       .filter(([, on]) => on)
@@ -795,12 +742,12 @@ describe("AnnotateToolbar on one line", () => {
 
   const currentName = () => useStore.getState().gui.dataset!.images[0].name;
 
-  it("shrinks Help, the tools and the image name, then folds Prompt, the images filter, Edit and View into More, in that order, and takes each back as the row widens", () => {
+  it("shrinks the tools and the image name, then folds Prompt, the images filter and Edit into More, in that order, and takes each back as the row widens", () => {
     openTestProject(selected({ count: 1 }));
     rowWidth = 2000;
     renderToolbar(NO_BAND_CHOICE);
     // Without a band picker its step is never taken, so it reads as taken throughout.
-    const order = ["help", "tools", "name", "prompt", "images", "edit", "view"];
+    const order = ["tools", "name", "prompt", "images", "edit"];
     const full =
       1 +
       1 +
@@ -808,22 +755,16 @@ describe("AnnotateToolbar on one line", () => {
         (sum, [key, w]) => (key === "bands" || key === "more" ? sum : sum + w),
         0,
       );
-    const after = [
-      full,
-      full - FULL.help + COMPACT.help,
-      full - FULL.help + COMPACT.help - FULL.tools + COMPACT.tools,
-    ];
-    after.push(after[2] - FULL.name + COMPACT.name);
-    after.push(after[3] - FULL.prompt + FULL.more);
-    after.push(after[4] - FULL.images);
-    after.push(after[5] - FULL.edit);
-    after.push(after[6] - FULL.view);
+    const after = [full, full - FULL.tools + COMPACT.tools];
+    after.push(after[1] - FULL.name + COMPACT.name);
+    after.push(after[2] - FULL.prompt + FULL.more);
+    after.push(after[3] - FULL.images);
 
     expect(taken()).toEqual(["bands"]);
     after.forEach((width, i) => {
       narrowTo(width - 1);
       expect(taken()).toEqual([...order.slice(0, i + 1), "bands"].sort());
-      expect(screen.queryByRole("button", { name: "More" }) !== null).toBe(i >= 3);
+      expect(screen.queryByRole("button", { name: "More" }) !== null).toBe(i >= 2);
     });
     narrowTo(400);
     expect(taken()).toEqual([...order, "bands"].sort());
@@ -846,7 +787,7 @@ describe("AnnotateToolbar on one line", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Prompt" }));
     narrowTo(full + 10);
-    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+    expect(taken()).toEqual(["bands", "name", "prompt", "tools"]);
 
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(
@@ -864,20 +805,19 @@ describe("AnnotateToolbar on one line", () => {
     rowWidth = 3000;
     renderToolbar(NO_BAND_CHOICE);
     const row = screen.getByRole("group", { name: "Tool" }).parentElement!;
-    const kept =
-      COMPACT.tools + 1 + FULL.save + 1 + COMPACT.name + FULL.complete + COMPACT.help + FULL.more;
+    const kept = COMPACT.tools + 1 + FULL.save + 1 + COMPACT.name + FULL.complete + FULL.more;
     expect(row).not.toHaveClass("flex-wrap");
 
     narrowTo(kept - 1);
-    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+    expect(taken()).toEqual(["bands", "edit", "images", "name", "prompt", "tools"]);
     expect(row).toHaveClass("flex-wrap");
-    for (const key of ["tools", "save", "name", "complete", "help", "more"]) {
+    for (const key of ["tools", "save", "name", "complete", "more"]) {
       expect(row.querySelector(`:scope > [data-fit="${key}"]`)).toBeVisible();
     }
 
     narrowTo(kept);
     expect(row).not.toHaveClass("flex-wrap");
-    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+    expect(taken()).toEqual(["bands", "edit", "images", "name", "prompt", "tools"]);
   });
 
   it("folds the band picker after Prompt and before the images filter", () => {
@@ -888,11 +828,10 @@ describe("AnnotateToolbar on one line", () => {
     const shrunk =
       2 +
       Object.entries(FULL).reduce((sum, [key, w]) => (key === "more" ? sum : sum + w), 0) -
-      (FULL.help - COMPACT.help) -
       (FULL.tools - COMPACT.tools) -
       (FULL.name - COMPACT.name);
     narrowTo(shrunk - FULL.prompt + FULL.more - 1);
-    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+    expect(taken()).toEqual(["bands", "name", "prompt", "tools"]);
   });
 
   it("reaches each folded control from More by its name, and works it there as on the row", () => {
@@ -910,12 +849,6 @@ describe("AnnotateToolbar on one line", () => {
 
     fireEvent.click(within(prompt).getByRole("button", { name: "Prompt" }));
     expect(useStore.getState().annotateUi.prompt).toBe(true);
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "View" })).getByRole("menuitemcheckbox", {
-        name: "Labels",
-      }),
-    );
-    expect(useStore.getState().annotateUi.visible).toBe(false);
     fireEvent.change(screen.getByRole("combobox", { name: "Images" }), {
       target: { value: "complete" },
     });

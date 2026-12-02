@@ -29,6 +29,7 @@ function Harness({
         <option>x</option>
       </select>
       <button data-testid="btn">Go</button>
+      <input type="checkbox" aria-label="Show" data-testid="box" />
       <div data-testid="splitter" role="separator" aria-orientation="vertical" />
     </div>
   );
@@ -85,6 +86,21 @@ describe("useKeyboardShortcuts", () => {
     btn.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
 
     expect(onKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a key a checkbox does not act on, and leaves it Space and Enter", () => {
+    const onKey = vi.fn();
+    const onEnter = vi.fn();
+    render(<Harness onKey={onKey} onEnter={onEnter} />);
+    const box = screen.getByTestId("box");
+    box.click();
+    box.focus();
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+    box.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(onKey).toHaveBeenCalledTimes(1);
+    expect(onEnter).not.toHaveBeenCalled();
   });
 
   it("leaves a key on a focused splitter to the splitter", () => {

@@ -21,6 +21,7 @@ import {
   proposalLabel,
   strokeWidths,
   UNSET_VALUE_COLOR,
+  valueColor,
 } from "@/lib/symbology";
 import { LABEL_ANSWERS, SERVED_ATTRIBUTES, storedOf } from "@/test/labels";
 
@@ -182,27 +183,61 @@ describe("value colors stay apart from the match colors", () => {
 });
 
 describe("the legend is drawn from the constants", () => {
-  const STYLE_ROWS = [
-    ["solid", false, "currentColor", "Solid: confirmed"],
-    ["dotted", false, "currentColor", "Dotted: proposed"],
-    ["solid", true, "currentColor", "Halo: selected"],
-  ];
-  const styleRows = (rows: ReturnType<typeof legendRows>) =>
-    rows.map((r) => [r.style, !!r.halo, r.color, r.text]);
+  const legend = (args: Partial<Parameters<typeof legendRows>[0]>) =>
+    legendRows({
+      registry: SERVED,
+      activeSubject: SERVED_SUBJECT,
+      colorBy: "subject",
+      hiddenSubjects: [],
+      source: null,
+      ...args,
+    });
+  const named = (rows: ReturnType<typeof legendRows>) =>
+    rows.map((r) => [r.text, r.color, r.style]);
 
-  it("lists the line styles and the halo alone when no proposal is drawn", () => {
-    expect(styleRows(legendRows(false))).toEqual(STYLE_ROWS);
+  it("labels each row with a value's or a subject's name alone beside its color", () => {
+    expect(named(legend({ colorBy: "attribute" }))).toEqual(
+      VALUES.map((value) => [value, valueColor(VALUES, value), "solid"]),
+    );
+    expect(named(legend({}))).toEqual([[SERVED_SUBJECT, subjectColor(SERVED_SUBJECT), "solid"]]);
+    expect(legend({ hiddenSubjects: [SERVED_SUBJECT] })).toEqual([]);
   });
 
-  it("lists every match type in its color while reviewing, then the line styles and the halo", () => {
-    const rows = legendRows(true);
-    expect(rows.slice(0, MATCH_TYPES.length).map((r) => [r.text, r.color])).toEqual(
-      MATCH_TYPES.map((m) => [MATCH_WORDS[m], MATCH_COLORS[m]]),
-    );
-    expect(styleRows(rows.slice(MATCH_TYPES.length))).toEqual(STYLE_ROWS);
+  it("lists every match type in its color while a source is drawn, then the source's name dotted", () => {
+    const rows = legend({ source: "older-detector, Mar 9, 2:05 PM" });
+    expect(named(rows)).toEqual([
+      ...MATCH_TYPES.map((m) => [MATCH_WORDS[m], MATCH_COLORS[m], "solid"]),
+      ["older-detector, Mar 9, 2:05 PM", "currentColor", "dotted"],
+    ]);
+  });
+
+  it("lists no Labeled row while an attribute colors the annotations, which then draw no match", () => {
+    const rows = legend({ colorBy: "attribute", source: "older-detector, Mar 9, 2:05 PM" });
+    expect(named(rows)).toEqual([
+      ...VALUES.map((value) => [value, valueColor(VALUES, value), "solid"]),
+      ...MATCH_TYPES.filter((m) => m !== "annotation_only").map((m) => [
+        MATCH_WORDS[m],
+        MATCH_COLORS[m],
+        "solid",
+      ]),
+      ["older-detector, Mar 9, 2:05 PM", "currentColor", "dotted"],
+    ]);
   });
 
   it("names each match type by what each side holds, never by a verdict on the labels", () => {
     expect(Object.values(MATCH_WORDS)).toEqual(["Matched", "Proposed", "Labeled"]);
+  });
+});
+
+describe("the handles a focused shape is edited by", () => {
+  it("draw at half the size they had on screen, at every zoom", () => {
+    // The radius a vertex had: 4 px times the zoom's factor, between 3 and 12; a focused box's
+    // corner handle was 8 px in radius at 100%.
+    for (const s of [0.1, 0.5, 1, 2, 4]) {
+      const widths = strokeWidths(s);
+      const was = Math.max(3, Math.min(4 * (1.6 - s * 0.2), 12));
+      expect(widths.vertR * s).toBeCloseTo(was / 2);
+    }
+    expect(strokeWidths(1).selVertR).toBeCloseTo(4);
   });
 });

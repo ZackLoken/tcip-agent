@@ -29,9 +29,23 @@ interface RegistryState {
   discovered: string[];
 }
 
+/** What the Layers pane's visibility boxes leave drawn on the canvas; held by this page only, sent
+ *  nowhere and all shown again after a reload. */
+export interface LayerVisibility {
+  /** The subjects whose annotations are hidden, by name. */
+  hiddenSubjects: string[];
+  /** Whether the image's open flags draw their marks. */
+  flags: boolean;
+  /** Whether the review source's proposals draw. */
+  source: boolean;
+}
+
 export interface AnnotateUiState {
-  /** Show annotation overlays (Visible checkbox). */
-  visible: boolean;
+  layers: LayerVisibility;
+  /** The confidence floor the person set for the proposals of the review source `bucket`, kept
+   *  across photos and dates while that source is drawn, `value` null for no floor; null while the
+   *  person has set none. */
+  confidence: { bucket: string; value: number | null } | null;
   /** Snap toggle (polygon mode). */
   snap: boolean;
   /** Stream toggle (polygon mode). */
@@ -116,7 +130,8 @@ export interface RegistryStatusSlice {
   subjectAttributes: (subject: string | null) => Record<string, AttributeDef>;
 
   /** Annotate UI flags. */
-  setVisible: (v: boolean) => void;
+  setLayers: (change: Partial<LayerVisibility>) => void;
+  setConfidence: (confidence: { bucket: string; value: number | null }) => void;
   setSnap: (v: boolean) => void;
   setStream: (v: boolean) => void;
   setCut: (v: boolean) => void;
@@ -232,7 +247,8 @@ export const createRegistryStatusSlice: StateCreator<AppState, [], [], RegistryS
 ) => ({
   registry: { subjects: {}, loaded: false, version: { kind: NO_REGISTRY }, discovered: [] },
   annotateUi: {
-    visible: true,
+    layers: { hiddenSubjects: [], flags: true, source: true },
+    confidence: null,
     snap: false,
     stream: false,
     cut: false,
@@ -261,7 +277,11 @@ export const createRegistryStatusSlice: StateCreator<AppState, [], [], RegistryS
     return get().registry.subjects[subject]?.attributes ?? {};
   },
 
-  setVisible: (visible) => set((s) => ({ annotateUi: { ...s.annotateUi, visible } })),
+  setLayers: (change) =>
+    set((s) => ({
+      annotateUi: { ...s.annotateUi, layers: { ...s.annotateUi.layers, ...change } },
+    })),
+  setConfidence: (confidence) => set((s) => ({ annotateUi: { ...s.annotateUi, confidence } })),
   setSnap: (snap) => set((s) => ({ annotateUi: { ...s.annotateUi, snap } })),
   setStream: (stream) => set((s) => ({ annotateUi: { ...s.annotateUi, stream } })),
   setCut: (cut) => set((s) => ({ annotateUi: { ...s.annotateUi, cut } })),

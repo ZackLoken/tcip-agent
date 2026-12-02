@@ -1,5 +1,5 @@
 /** The command button whose reason for not running is reachable from the keyboard, and the menu
- *  button and rows the Annotate toolbar, the status line and the Subjects pane are built from. */
+ *  button and rows the Annotate toolbar, the status line and the Layers pane are built from. */
 
 import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 

@@ -141,17 +141,20 @@ export function computeViewport(
   return { x: r1(x1), y: r1(y1), w: r1(x2 - x1), h: r1(y2 - y1), scale: s };
 }
 
-/** Whether a committed shape draws: only in its own tool mode, and there when it is of the active
- *  subject or is the focused item (a step can land on another subject's shape). A `derived` box
- *  is a polygon's read-only bounds, drawn with the boxes. The Annotate canvas and the agent's
- *  mirror both ask here, so they cannot disagree about what is on screen. */
+/** Whether a committed shape draws: never while its subject is among `hiddenSubjects`; otherwise
+ *  only in its own tool mode, and there when it is of the active subject or is the focused item (a
+ *  step can land on another subject's shape). A `derived` box is a polygon's read-only bounds,
+ *  drawn with the boxes. The Annotate canvas and the agent's mirror both ask here, so they cannot
+ *  disagree about what is on screen. */
 export function shapeVisible(args: {
   kind: "box" | "derived" | "polygon" | "point";
   mode: string;
   subject: string;
   activeSubject: string | null;
   focused: boolean;
+  hiddenSubjects: readonly string[];
 }): boolean {
+  if (args.hiddenSubjects.includes(args.subject)) return false;
   const ownMode = args.kind === "derived" ? "box" : args.kind;
   return args.mode === ownMode && (args.focused || args.subject === args.activeSubject);
 }
@@ -174,8 +177,8 @@ function strokeOf(style: LineStyle, focused: boolean) {
 
 /** Annotate-tab shapes, mirroring the canvas in its draw order: the shown proposals, the committed
  *  shapes, the flag marks, the polygon drawing in progress and the pending cut, the held prompts,
- *  then the box being dragged out. Each committed shape draws by `shapeVisible`, and the labels
- *  toggle hides the committed shapes alone. Colors, line styles, the halo and labels come from the
+ *  then the box being dragged out. Each committed shape draws by `shapeVisible`, so a hidden
+ *  subject's shapes are absent. Colors, line styles, the halo and labels come from the
  *  symbology module: the focused item and the unpaired proposals are the labeled ones. */
 export function buildAnnotateShapes(
   args: ToolContent & {
@@ -191,7 +194,8 @@ export function buildAnnotateShapes(
     flagMarks?: { at: [number, number]; flag: ServedFlag }[];
     mode: string;
     activeSubject: string | null;
-    visible: boolean;
+    /** The subjects whose shapes the Layers pane hides. */
+    hiddenSubjects: readonly string[];
     /** A subject's color, for the box being dragged out. */
     colorFor: (subject: string) => string;
     /** The subject registry, whose attributes an annotation is colored and labeled by. */
@@ -252,15 +256,14 @@ export function buildAnnotateShapes(
   const statuses = args.matches ?? NO_MATCHES;
   const focused = args.focused ?? null;
   const isFocused = (shape: ReviewItem["shape"], i: number) => focusesAnnotation(focused, shape, i);
-  // The labels toggle hides the committed shapes alone, as AnnotationShapes does.
   const visible = (kind: "box" | "derived" | "polygon" | "point", subject: string, at: boolean) =>
-    args.visible &&
     shapeVisible({
       kind,
       mode: args.mode,
       subject,
       activeSubject: args.activeSubject,
       focused: at,
+      hiddenSubjects: args.hiddenSubjects,
     });
 
   const shapes: CanvasShape[] = [];

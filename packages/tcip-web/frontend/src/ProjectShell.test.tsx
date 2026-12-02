@@ -67,6 +67,8 @@ type Page = {
   NotificationsPane: typeof import("@/components/Notifications").NotificationsPane;
   StatusBar: typeof import("@/components/StatusBar").StatusBar;
   mountCommandRow: typeof import("@/test/dock").mountCommandRow;
+  mountReviewRow: typeof import("@/test/dock").mountReviewRow;
+  mountLayersHost: typeof import("@/test/dock").mountLayersHost;
   useStore: typeof import("@/store").useStore;
   load: MockInstance<typeof import("@/api/client").api.annotate.load>;
   save: MockInstance<typeof import("@/api/client").api.annotate.save>;
@@ -98,7 +100,7 @@ async function loadPage(): Promise<Page> {
     { metaApi },
     { sessionsApi },
     { StatusBar },
-    { mountCommandRow },
+    { mountCommandRow, mountReviewRow, mountLayersHost },
   ] = await Promise.all([
     import("@/ProjectShell"),
     import("@/components/Notifications"),
@@ -129,6 +131,8 @@ async function loadPage(): Promise<Page> {
     NotificationsPane,
     StatusBar,
     mountCommandRow,
+    mountReviewRow,
+    mountLayersHost,
     useStore,
     load,
     save,
@@ -173,8 +177,10 @@ const notices = () => page.useStore.getState().notifications.filter((e) => e.kin
  *  produced capture by default, the Annotate tab active, and wait for the labels of the image in
  *  view to load. */
 async function mountOnCapture(project = TEST_PROJECT, selection = RAW_SELECTION) {
-  const { ProjectShell, NotificationsPane, StatusBar, mountCommandRow, useStore, load } = page;
-  mountCommandRow();
+  const { ProjectShell, NotificationsPane, StatusBar, useStore, load } = page;
+  page.mountCommandRow();
+  page.mountReviewRow();
+  page.mountLayersHost();
   useStore.getState().setUser("grower");
   useStore.setState((s) => ({
     openProject: project,
@@ -301,7 +307,7 @@ const imageTime = () => screen.queryByText(/^Image time: /);
 /** The toolbar's Save control, under whichever label it shows. */
 const saveControl = () => screen.getByRole("button", { name: /^(Save|Saved|Saving)$/ });
 
-/** The Subjects pane's row of the active subject, which names it and counts its shapes. */
+/** The Layers pane's row of the active subject, which names it and counts its shapes. */
 const subjectControl = () => document.getElementById(SUBJECT_CONTROL_ID);
 
 /** The image stepper's readout of where the image in view stands among the capture's images. */
@@ -748,33 +754,25 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
   });
 
   /** Mount on the produced capture selected for the subject the scenes save, add a box of the
-   *  subject the page made active and, when `rated`, a rating of it, then step to the next image
-   *  with the leaving save left unanswered; returns that subject. */
-  async function stepWithLeavingSaveHeld(rated = false): Promise<string> {
+   *  subject the page made active, then step to the next image with the leaving save left
+   *  unanswered; returns that subject. */
+  async function stepWithLeavingSaveHeld(): Promise<string> {
     answerSaves(pending);
     await mountOnCapture(TEST_PROJECT, selected({ subject: SELECTED_SUBJECT }));
     const { add, gui } = page.useStore.getState();
     const subject = gui.active_subject;
     if (!subject) throw new Error("the page made no subject active");
     act(() => add("boxes", { x1: 10, y1: 10, x2: 50, y2: 50, subject, attributes: {} }));
-    if (rated) act(() => add("imageAnnotations", { subject, attributes: {} }));
     step("Next");
     await settle();
     expect(saveControl()).toHaveTextContent("Saving");
     return subject;
   }
 
-  it("counts none of the image left's shapes on the Subjects pane's subject while its leaving save is held", async () => {
+  it("counts none of the image left's shapes on the Layers pane's subject while its leaving save is held", async () => {
     const subject = await stepWithLeavingSaveHeld();
 
     expect(subjectControl()).toHaveAccessibleName(`${subject}, 0 on this image`);
-  });
-
-  it("lists none of the image left's ratings in the Subjects pane while its leaving save is held", async () => {
-    await stepWithLeavingSaveHeld(true);
-
-    expect(screen.getByTestId("subject-attributes")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove this rating" })).toBeNull();
   });
 
   it("disables the Complete box and Flag, each saying why, while the image left's leaving save is held", async () => {
@@ -784,8 +782,8 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
     expect(complete).toBeDisabled();
     expect(complete.closest("label")).toHaveAttribute("title", "Loading this image's labels");
     const flag = screen.getByRole("button", { name: "Flag" });
-    expect(flag).toBeDisabled();
-    expect(flag).toHaveAttribute("title", "Loading this image's labels");
+    expect(flag).toHaveAttribute("aria-disabled", "true");
+    expect(flag).toHaveAccessibleDescription("Loading this image's labels");
   });
 
   it("returns to the image the person was on with its edits when a focus within the capture moves before a refused leaving save", async () => {
@@ -983,28 +981,14 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
   });
 });
 
-describe("ProjectShell a move to another image from a clean canvas", () => {
-  it("adds no rating from the Subjects pane before the next image's labels land", async () => {
-    await mountOnCapture();
-    holdNextLoad();
-    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
-    await settle();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add rating" }));
-    await settle();
-
-    expect(screen.queryByRole("button", { name: "Remove this rating" })).toBeNull();
-    expect(unsaved()).toBeNull();
-  });
-});
-
 describe("ProjectShell an image whose labels could not be loaded", () => {
   /** The reasons the disabled Complete box and Flag state, in that order. */
   function disabledReasons(): (string | null | undefined)[] {
     const complete = screen.getByRole("checkbox", { name: /^Complete/ });
     const flag = screen.getByRole("button", { name: "Flag" });
     expect(complete).toBeDisabled();
-    expect(flag).toBeDisabled();
+    expect(flag).toHaveAttribute("aria-disabled", "true");
+    expect(flag).toHaveAccessibleDescription(flag.getAttribute("title")!);
     return [complete.closest("label")?.getAttribute("title"), flag.getAttribute("title")];
   }
 
@@ -1179,7 +1163,7 @@ describe("ProjectShell an Edit's save landing after a return to the Annotate tab
     within(screen.getByRole("group", { name: "Tool" })).getByRole("button", { pressed: true })
       .textContent;
 
-  /** The subject the Subjects pane names as active, with its count. */
+  /** The subject the Layers pane names as active, with its count. */
   const toolbarSubject = () => subjectControl()?.getAttribute("aria-label");
 
   /** The edited proposal as `served` holds it. */

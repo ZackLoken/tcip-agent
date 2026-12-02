@@ -8,8 +8,6 @@ import { NotificationItem } from "@/components/Notifications";
 import { refusedRegistryKey, saveRegistry } from "@/lib/registrySave";
 import { valueColor } from "@/lib/symbology";
 import { useStore } from "@/store";
-import { canvasOnPage } from "@/store/slices/canvas";
-import { valueChosen } from "@/store/slices/gui";
 
 /** One attribute's choices: "unset" first, then each of `values`, the `chosen` one pressed (unset
  *  while none is), a click answering the value, null for unset. Each choice shows its value's color
@@ -269,62 +267,6 @@ export function AddAttribute({ subject }: { subject: string }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-/** The image-level ratings that ride in the label document with no shape, each with its
- *  subject's attribute values and a remove control, and the command adding one of the active
- *  subject, disabled while none is active. */
-export function ImageRatings() {
-  const activeSubject = useStore((s) => s.gui.active_subject);
-  const registry = useStore((s) => s.registry.subjects);
-  const imageAnnotations = useStore((s) => canvasOnPage(s).imageAnnotations);
-  const add = useStore((s) => s.add);
-  const update = useStore((s) => s.update);
-  const remove = useStore((s) => s.remove);
-  return (
-    <div>
-      <div className="mb-2 tcip-label">Image ratings</div>
-      {imageAnnotations.map((a, i) => (
-        <div key={i} className="mb-2 rounded border border-tcip-border p-2">
-          <div className="mb-1 flex items-center gap-1">
-            <span className="font-semibold">{a.subject}</span>
-            <button
-              type="button"
-              className="ml-auto text-tcip-muted hover:text-tcip-fg"
-              title="Remove this rating"
-              aria-label="Remove this rating"
-              onClick={() => remove("imageAnnotations", i)}
-            >
-              ✕
-            </button>
-          </div>
-          {Object.entries(registry[a.subject]?.attributes ?? {}).map(([name, def]) => (
-            <div key={name} className="mb-1">
-              <ValueButtons
-                attribute={name}
-                values={def.values}
-                chosen={a.attributes[name]}
-                actsOn={`${name} of the ${a.subject} rating`}
-                onChoose={(value) => {
-                  const attributes = valueChosen(a.attributes, name, value);
-                  if (attributes) update("imageAnnotations", i, { ...a, attributes });
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      ))}
-      <CommandButton
-        className="tcip-btn w-full"
-        disabledReason={activeSubject ? null : "Choose a subject first"}
-        onClick={() =>
-          activeSubject && add("imageAnnotations", { subject: activeSubject, attributes: {} })
-        }
-      >
-        Add rating
-      </CommandButton>
     </div>
   );
 }

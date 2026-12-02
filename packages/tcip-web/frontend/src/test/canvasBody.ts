@@ -24,7 +24,7 @@ export function canvasBody(full = false): CanvasStateBody {
           ...canvas,
           mode,
           activeSubject,
-          visible: true,
+          hiddenSubjects: annotateUi.layers.hiddenSubjects,
           colorFor: subjectColor,
           registry: registry.subjects,
           colorBy,

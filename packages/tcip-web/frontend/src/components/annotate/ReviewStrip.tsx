@@ -1,5 +1,6 @@
 import type { OperatingPoint, ServedFlag } from "@/api/types.generated";
 import { FlagPanel } from "@/components/annotate/FlagPanel";
+import { CommandButton } from "@/components/MenuButton";
 import { Stepper } from "@/components/Stepper";
 import { ANNOTATE_KEYS } from "@/lib/annotateKeys";
 import {
@@ -12,11 +13,24 @@ import {
 } from "@/lib/reviewItems";
 import { MATCH_HINTS, MATCH_TYPES, MATCH_WORDS, type MatchType } from "@/lib/symbology";
 
-/** The status strip under the toolbar: the confidence floor and the match filter while
- *  proposals are shown; the accept, edit, reject and flag controls; and the item stepper with
- *  the scope it steps through, each scope naming how many items it holds. */
+/** A review source the strip offers: the bucket it is published under and its name for a person. */
+export interface ReviewSource {
+  bucket: string;
+  name: string;
+}
+
+/** The review strip at the window's foot: at its left the review source drawn, chosen from
+ *  `sources` or none, with the confidence floor while the source's proposals carry scores and the
+ *  match filter while it is drawn; at its center the decide group, Flag, Accept all, Accept, Edit
+ *  and Reject; at its right the item stepper with the scope it steps through, each scope naming
+ *  how many items it holds. */
 export function ReviewStrip({
+  sources,
+  source,
+  onSource,
   reviewing,
+  scored,
+  sourceEmpty,
   operatingPoint,
   filters,
   onFilters,
@@ -43,9 +57,19 @@ export function ReviewStrip({
   onFlag,
   onResolve,
 }: {
-  /** Whether proposals are on the canvas now: shown, and served for this image. */
+  /** The sources this photo offers, the one chosen among them. */
+  sources: ReviewSource[];
+  /** The bucket of the source chosen, or null while none is. */
+  source: string | null;
+  onSource: (bucket: string | null) => void;
+  /** Whether the source's proposals are on the canvas now: chosen, shown, and served for this
+   *  image. */
   reviewing: boolean;
-  /** The bucket's validated operating point, or the reason it has none; null until served. */
+  /** Whether the drawn proposals carry scores, so a confidence floor can keep some. */
+  scored: boolean;
+  /** Whether the source chosen holds no proposal on this image. */
+  sourceEmpty: boolean;
+  /** The source's validated operating point, or the reason it has none; null until served. */
   operatingPoint: OperatingPoint | null;
   filters: ItemFilters;
   onFilters: (next: ItemFilters) => void;
@@ -54,8 +78,7 @@ export function ReviewStrip({
   /** Whether an accept, or a reject, has an item to act on. */
   canAccept: boolean;
   canReject: boolean;
-  /** Why Flag cannot act now, which its title says while it is disabled and its panel stays shut;
-   *  null while it can. */
+  /** Why Flag cannot act now; null while it can. */
   flagRefusal: string | null;
   /** How many items each scope steps through, of those the filters leave. */
   scopeCounts: Record<StepScope, number>;
@@ -67,7 +90,7 @@ export function ReviewStrip({
   onStep: (delta: number) => void;
   onJump: (oneBased: number) => void;
   onAccept: () => void;
-  /** How many undecided proposals the canvas shows, which Accept all accepts. */
+  /** How many undecided proposals of the source the canvas shows, which Accept all accepts. */
   acceptAllCount: number;
   onAcceptAll: () => void;
   onEdit: () => void;
@@ -81,9 +104,27 @@ export function ReviewStrip({
 }) {
   const K = ANNOTATE_KEYS;
   return (
-    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-tcip-border bg-tcip-panel px-3 py-px text-[13px]">
-      {reviewing && (
-        <>
+    <div className="grid min-h-9 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-t border-tcip-border bg-tcip-panel px-3 py-0.5 text-[13px]">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <label className="flex min-w-0 items-center gap-1.5 text-tcip-muted">
+          Source
+          <select
+            aria-label="Review source"
+            className="tcip-select h-7 min-w-0 max-w-[18rem]"
+            value={source ?? ""}
+            onChange={(e) => onSource(e.target.value || null)}
+            title="The proposals drawn for review: one staged set or model, or none"
+          >
+            <option value="">None</option>
+            {sources.map(({ bucket, name }) => (
+              <option key={bucket} value={bucket}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {sourceEmpty && <span className="text-tcip-muted">Nothing on this image</span>}
+        {reviewing && scored && (
           <label
             className="flex items-center gap-1.5 text-tcip-muted"
             title={
@@ -109,7 +150,8 @@ export function ReviewStrip({
               }
             />
           </label>
-
+        )}
+        {reviewing && (
           <label
             className="flex items-center gap-1.5 text-tcip-muted"
             title={filters.match === "all" ? undefined : MATCH_HINTS[filters.match]}
@@ -131,73 +173,67 @@ export function ReviewStrip({
               ))}
             </select>
           </label>
-        </>
-      )}
+        )}
+      </div>
 
-      <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div
-          className="relative flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Decide"
+      <div className="relative flex items-center gap-1.5" role="group" aria-label="Decide">
+        <CommandButton
+          className="tcip-btn h-7 text-[13px]"
+          aria-expanded={flagsOpen && flagRefusal === null}
+          disabledReason={flagRefusal}
+          onClick={() => onFlagsOpen(!flagsOpen)}
+          title={`${K.flag.desc} (${K.flag.label})`}
         >
-          <button
-            type="button"
+          Flag{flagCount > 0 ? ` (${flagCount})` : ""}
+        </CommandButton>
+        {flagsOpen && flagRefusal === null && (
+          <FlagPanel
+            target={itemName(focused) ?? "this image"}
+            flags={flags}
+            onRaise={onFlag}
+            onResolve={onResolve}
+            onClose={() => onFlagsOpen(false)}
+          />
+        )}
+        {reviewing && (
+          <CommandButton
             className="tcip-btn h-7 text-[13px]"
-            disabled={!canAccept}
-            onClick={onAccept}
-            title={`${K.accept.desc} (${K.accept.label})`}
+            disabledReason={acceptAllCount > 0 ? null : "Every proposal shown is decided"}
+            onClick={onAcceptAll}
+            title="Accept every undecided proposal of the source shown on this image"
           >
-            Accept
-          </button>
-          {reviewing && acceptAllCount > 0 && (
-            <button
-              type="button"
-              className="tcip-btn h-7 text-[13px]"
-              onClick={onAcceptAll}
-              title="Accept every proposal shown on this image"
-            >
-              {`Accept all (${acceptAllCount})`}
-            </button>
-          )}
-          <button
-            type="button"
+            {acceptAllCount > 0 ? `Accept all (${acceptAllCount})` : "Accept all"}
+          </CommandButton>
+        )}
+        <CommandButton
+          className="tcip-btn h-7 text-[13px]"
+          disabledReason={canAccept ? null : "Nothing on this image waits to be accepted"}
+          onClick={onAccept}
+          title={`${K.accept.desc} (${K.accept.label})`}
+        >
+          Accept
+        </CommandButton>
+        {reviewing && (
+          <CommandButton
             className="tcip-btn h-7 text-[13px]"
-            disabled={focused?.kind !== "proposal"}
+            disabledReason={focused?.kind === "proposal" ? null : "Select a proposal to edit it"}
             onClick={onEdit}
             title={`${K.edit.desc} (${K.edit.label})`}
           >
             Edit
-          </button>
-          <button
-            type="button"
-            className="tcip-btn h-7 text-[13px]"
-            disabled={!canReject}
-            onClick={onReject}
-            title={`${K.reject.desc} (${K.reject.label})`}
-          >
-            Reject
-          </button>
-          <button
-            type="button"
-            className="tcip-btn h-7 text-[13px]"
-            aria-expanded={flagsOpen && flagRefusal === null}
-            disabled={flagRefusal !== null}
-            onClick={() => onFlagsOpen(!flagsOpen)}
-            title={flagRefusal ?? `${K.flag.desc} (${K.flag.label})`}
-          >
-            Flag{flagCount > 0 ? ` (${flagCount})` : ""}
-          </button>
-          {flagsOpen && flagRefusal === null && (
-            <FlagPanel
-              target={itemName(focused) ?? "this image"}
-              flags={flags}
-              onRaise={onFlag}
-              onResolve={onResolve}
-              onClose={() => onFlagsOpen(false)}
-            />
-          )}
-        </div>
+          </CommandButton>
+        )}
+        <CommandButton
+          className="tcip-btn h-7 text-[13px]"
+          disabledReason={canReject ? null : "Nothing on this image waits to be rejected"}
+          onClick={onReject}
+          title={`${K.reject.desc} (${K.reject.label})`}
+        >
+          Reject
+        </CommandButton>
+      </div>
 
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
         <Stepper
           label="Item"
           noun="item"

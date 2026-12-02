@@ -1,6 +1,5 @@
 // Auto-cleanup needs vitest globals (not enabled here), so clean up explicitly.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { api, loadedLabels, type LoadedLabels, type LoadedSave } from "@/api/client";
@@ -9,13 +8,13 @@ import { SUBJECT_COLORS, subjectColor, subjectsApi } from "@/api/subjects";
 import { CONF_REFUSED, type ImageBands, PLAIN } from "@/api/types.generated";
 import { stateSocket } from "@/api/ws";
 import { Dock } from "@/components/Dock";
-import { HelpOverlay } from "@/components/HelpOverlay";
 import { NotificationsPane } from "@/components/Notifications";
 import { StatusBar } from "@/components/StatusBar";
+import { useHelpKey } from "@/hooks/useHelpKey";
 import type { BandChoice } from "@/lib/bandSelection";
 import { notifyCanvasStateRequest } from "@/lib/canvasSync";
 import { dismissLabel } from "@/lib/dismissLabel";
-import { closePane, minimizePane, NOTIFICATIONS, openPane } from "@/lib/dock";
+import { closePane, HELP, NOTIFICATIONS, openPane } from "@/lib/dock";
 import type { LoadedImage } from "@/lib/imageLoader";
 import { CUT_MISSES_REFUSAL } from "@/lib/polygonGeometry";
 import { refusedRegistryKey, saveRegistry, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
@@ -31,7 +30,6 @@ import {
 } from "@/lib/symbology";
 import type { HostSize } from "@/lib/viewGeometry";
 import { useStore } from "@/store";
-import type { AnnotateView } from "@/store/types";
 import { AnnotateTab } from "@/tabs/AnnotateTab";
 import {
   acceptedProposal,
@@ -48,7 +46,15 @@ import {
   TOOL_SELECTION,
 } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
-import { dockWithNotificationsOpen, measureWindow, mountCommandRow, PANE_FOCUS } from "@/test/dock";
+import {
+  closeEveryPane,
+  dockWithNotificationsOpen,
+  measureWindow,
+  mountCommandRow,
+  mountLayersHost,
+  mountReviewRow,
+  PANE_FOCUS,
+} from "@/test/dock";
 import {
   LABEL_ANSWERS,
   SERVED_ATTRIBUTES,
@@ -88,11 +94,13 @@ vi.mock("react-konva", () => ({
     fill?: string;
     opacity?: number;
     shadowColor?: string;
+    width?: number;
   }) => {
     if (props.dash) renders.dottedRect += 1;
     return (
       <div
         data-testid="k-rect"
+        data-width={props.width}
         data-stroke={props.stroke}
         data-dash={props.dash ? "true" : undefined}
         data-fill={props.fill}
@@ -200,9 +208,6 @@ vi.mock("@/components/AnnotateToolbar", () => {
       proposing: boolean;
       onPhrase: (phrase: string) => void;
       onPropose: () => void;
-      view: AnnotateView;
-      onView: (next: AnnotateView) => void;
-      predictionsAvailable: boolean;
     }) => {
       renders.toolbar += 1;
       return (
@@ -215,22 +220,11 @@ vi.mock("@/components/AnnotateToolbar", () => {
           data-save-disabled={props.saveDisabled}
           data-subject-state={props.subjectState ?? ""}
           data-proposing={props.proposing}
-          data-view-proposals={props.view.proposals}
-          data-view-predictions={props.view.predictions}
-          data-predictions-available={props.predictionsAvailable}
         >
           <button onClick={() => props.onComplete(true)}>toolbar-complete</button>
           <button onClick={props.onCancelSave}>toolbar-cancel-save</button>
           <button onClick={() => props.onPhrase("open bud")}>toolbar-phrase</button>
           <button onClick={props.onPropose}>toolbar-propose</button>
-          <button onClick={() => props.onView({ ...props.view, proposals: !props.view.proposals })}>
-            toolbar-view-proposals
-          </button>
-          <button
-            onClick={() => props.onView({ ...props.view, predictions: !props.view.predictions })}
-          >
-            toolbar-view-predictions
-          </button>
           <button>toolbar-control</button>
         </div>
       );
@@ -238,7 +232,7 @@ vi.mock("@/components/AnnotateToolbar", () => {
   };
 });
 
-// The key that hides or shows every proposal and prediction at once.
+// The key that hides or shows the review source drawn.
 const toggleProposals = () => fireEvent.keyDown(window, { key: "h" });
 
 const initialStoreState = useStore.getState();
@@ -324,6 +318,8 @@ beforeEach(() => {
   useStore.setState(initialStoreState, true);
   useStore.getState().setUser("grower");
   mountCommandRow();
+  mountReviewRow();
+  mountLayersHost();
   setupDataset();
   loadSpy = answerAnnotateMount();
   saveSpy = vi.spyOn(api.annotate, "save").mockResolvedValue(LANDED.box);
@@ -985,13 +981,19 @@ describe("AnnotateTab authorship symbology", () => {
     ).toBe(true);
   });
 
-  it("the legend states the dotted stroke means proposed", async () => {
+  it("the legend names each subject drawn beside its swatch, its name alone", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
     await flush();
 
-    expect(screen.getByText("Dotted: proposed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    const legend = screen.getByRole("region", { name: "Legend" });
+    expect(
+      within(legend)
+        .getAllByRole("listitem")
+        .map((row) => row.textContent),
+    ).toEqual([SUBJECT]);
   });
 });
 
@@ -1276,7 +1278,7 @@ describe("AnnotateTab image states", () => {
 });
 
 describe("AnnotateTab legend keyboard access", () => {
-  it("opens the legend by keyboard, its rows following the button", async () => {
+  it("opens the legend by keyboard onto its minimize control, which closes it back to the button", async () => {
     useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
@@ -1284,13 +1286,28 @@ describe("AnnotateTab legend keyboard access", () => {
 
     const legendButton = screen.getByRole("button", { name: "Legend" });
     expect(legendButton).toHaveAttribute("aria-expanded", "false");
+    legendButton.focus();
     fireEvent.click(legendButton);
-    expect(legendButton).toHaveAttribute("aria-expanded", "true");
+    const minimize = screen.getByRole("button", { name: "Minimize legend" });
+    await waitFor(() => expect(minimize).toHaveFocus());
 
-    const firstRow = screen.getByText("Solid: confirmed");
-    expect(
-      legendButton.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    fireEvent.click(minimize);
+    expect(screen.queryByRole("region", { name: "Legend" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Legend" })).toHaveFocus());
+  });
+
+  it("closes the legend on a press in the canvas, and keeps it on a press inside it", async () => {
+    useStore.getState().setRegistry(registryOf(SUBJECT), UNSTORED);
+    render(<AnnotateTab />);
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    const legend = screen.getByRole("region", { name: "Legend" });
+    fireEvent.pointerDown(within(legend).getByRole("listitem"));
+    expect(legend).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByTestId("canvas-stage"));
+    expect(screen.queryByRole("region", { name: "Legend" })).not.toBeInTheDocument();
   });
 
   it("opens a subject's color picker from the Subjects pane as a labeled dialog with a named hex input", async () => {
@@ -1390,7 +1407,7 @@ describe("AnnotateTab entries on the canvas", () => {
     expect(useStore.getState().canvas.failedLoad).toBe(IMG1);
   });
 
-  it("shows a refused new subject first in the strip, and dismissed puts focus on the Subjects pane's subject control", async () => {
+  it("shows a refused new subject in the Layers pane, the save's failure on the canvas, and dismissed puts focus on the pane's subject control", async () => {
     await refusedSave(new Error("network down"));
     const stale = LABEL_ANSWERS.registry_stale;
     vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(stale));
@@ -1404,41 +1421,18 @@ describe("AnnotateTab entries on the canvas", () => {
       ),
     );
 
-    const [subjectEntry, saveEntry] = onCanvas();
+    const layers = screen.getByRole("region", { name: "Layers" });
+    const subjectEntry = within(layers).getByTestId("entry-in-place");
     expect(subjectEntry).toHaveTextContent(`Could not add the subject: ${stale.body.detail}`);
+    const [saveEntry] = onCanvas().filter((entry) => !layers.contains(entry));
     expect(saveEntry).toHaveTextContent("Could not save annotations (network down)");
     fireEvent.click(
       within(subjectEntry).getByRole("button", { name: /^Dismiss: Could not add the subject/ }),
     );
-    expect(onCanvas()).toHaveLength(1);
+    expect(onCanvas()).toEqual([saveEntry]);
     const control = document.getElementById(SUBJECT_CONTROL_ID);
     expect(control).toHaveFocus();
-    expect(screen.getByRole("region", { name: "Subjects" })).toContainElement(control);
-  });
-
-  it("puts focus on the collapsed Subjects pane's title once a refused new subject is dismissed", async () => {
-    render(<AnnotateTab />);
-    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
-    await flush();
-    const title = screen.getByRole("button", { name: "Subjects" });
-    fireEvent.click(title);
-    expect(title).toHaveAttribute("aria-expanded", "false");
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(LABEL_ANSWERS.registry_loaded);
-    const root = useStore.getState().gui.dataset!.dataset_root;
-    await act(() =>
-      saveRegistry(
-        { husk: { description: "one husk" } },
-        "Could not add the subject",
-        refusedRegistryKey("new subject", root),
-      ),
-    );
-
-    const [entry] = onCanvas();
-    fireEvent.click(
-      within(entry).getByRole("button", { name: /^Dismiss: Could not add the subject/ }),
-    );
-    expect(title).toHaveFocus();
+    expect(layers).toContainElement(control);
   });
 
   it("is dismissed by a control named from its text, taking Reload with it", async () => {
@@ -1458,16 +1452,6 @@ describe("AnnotateTab entries on the canvas", () => {
     expect(onCanvas()).toHaveLength(0);
     expect(screen.queryByText("Reload")).not.toBeInTheDocument();
     expect(listed()).toEqual([]);
-  });
-
-  it("sits above the Subjects pane in one column, never over it", async () => {
-    await refusedSave(await versionConflict());
-
-    const line = screen.getByTestId("entry-in-place").parentElement!;
-    const pane = screen.getByRole("region", { name: "Subjects" });
-    expect(line.parentElement).toBe(pane.parentElement);
-    expect(line.parentElement).toHaveClass("flex-col");
-    expect(line.compareDocumentPosition(pane) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("dismissed in place, puts focus on the canvas column", async () => {
@@ -1659,7 +1643,7 @@ describe("AnnotateTab host size", () => {
     );
   });
 
-  it("sets the view from the status line's zoom menu: Fit, Fit width, Fit height and a scale, with no Fit on the canvas", async () => {
+  it("sets the view from the status line's zoom menu: Fit, the one axis fit that is not Fit, and a scale, with no Fit on the canvas", async () => {
     useStore.getState().setActiveTab("annotate");
     stage.size = SMALLER;
     useStore.getState().setView({ scale: 2, offset_x: 0, offset_y: 0 });
@@ -1694,9 +1678,10 @@ describe("AnnotateTab host size", () => {
     expect(view().offset_x).toBe(0);
     expect(view().offset_y + (IMG_H * view().scale) / 2).toBeCloseTo(SMALLER.h / 2);
 
-    choose("Fit height");
-    expect(view().scale).toBe(SMALLER.h / IMG_H);
-    expect(view().offset_y).toBe(0);
+    // The canvas is shorter than wide for the image, so fitting its height is Fit itself.
+    fireEvent.click(screen.getByRole("button", { name: /^Zoom: \d+%$/ }));
+    expect(screen.queryByRole("menuitem", { name: "Fit height" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Zoom: \d+%$/ }));
 
     choose("200%");
     expect(view().scale).toBe(2);
@@ -1844,7 +1829,7 @@ describe("AnnotateTab labels written by the agent", () => {
 });
 
 describe("AnnotateTab legend", () => {
-  it("lists the match types while proposals are shown and no subject or value row, shown or not", async () => {
+  it("lists the match types and the source by its name while a source is drawn, and the subjects once it is hidden", async () => {
     const valued = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
     useStore.getState().setRegistry({ ...registryOf(SUBJECT), ...valued }, UNSTORED);
     const proposalsSpy = withBucket();
@@ -1854,18 +1839,18 @@ describe("AnnotateTab legend", () => {
     await waitFor(() => expect(proposalsSpy).toHaveBeenCalled());
     await flush();
 
-    // The legend button is hover-revealed, so query its content directly.
-    const panel = document.getElementById("annotate-legend-panel")!;
+    fireEvent.click(screen.getByRole("button", { name: "Legend" }));
+    const panel = screen.getByRole("region", { name: "Legend" });
     const legend = within(panel);
     const rowTexts = () => Array.from(panel.querySelectorAll("li"), (li) => li.textContent);
-    const styles = ["Solid: confirmed", "Dotted: proposed", "Halo: selected"];
-    expect(rowTexts()).toEqual([...MATCH_TYPES.map((match) => MATCH_WORDS[match]), ...styles]);
+    const source = within(screen.getByRole("combobox", { name: "Review source" }));
+    const sourceName = source.getByRole<HTMLOptionElement>("option", { selected: true }).text;
+    expect(rowTexts()).toEqual([...MATCH_TYPES.map((match) => MATCH_WORDS[match]), sourceName]);
     expect(legend.queryByRole("group", { name: "Color by" })).toBeNull();
 
     toggleProposals();
     await flush();
-    expect(rowTexts()).toEqual(styles);
-    expect(legend.queryByRole("button")).toBeNull();
+    expect(rowTexts()).toEqual(Object.keys(useStore.getState().registry.subjects));
   });
 
   it("a recolored subject's box stroke and the pushed canvas_meta swatch both follow", async () => {
@@ -2066,61 +2051,48 @@ describe("click-selection parity across the Snap/Stream toggles", () => {
   });
 });
 
-describe("AnnotateTab with the help open", () => {
-  const openHelp = () => {
+describe("AnnotateTab with the help pane open", () => {
+  beforeEach(measureWindow);
+  /** The dock over the store's arrangement with the Help pane open beside the canvas. */
+  function HelpOpen() {
+    useHelpKey();
+    const model = useStore((s) => s.dockModel);
+    return <Dock model={model} work={null} />;
+  }
+  const openHelp = async () => {
     fireEvent.keyDown(document.body, { key: "?" });
-    expect(screen.getByRole("dialog", { name: "Shortcuts" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Help" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   };
-  const help = <HelpOverlay activeTab="annotate" />;
 
-  it("Delete leaves the focused annotation, and removes it once the help is closed", async () => {
-    const stage = await renderPolygonCanvas([POLY_A, POLY_B], help);
+  it("leaves Delete, Escape and Ctrl+S to the canvas, since the pane is no dialog", async () => {
+    closeEveryPane();
+    const stage = await renderPolygonCanvas([POLY_A, POLY_B], <HelpOpen />);
+    await openHelp();
     fireEvent.click(stage, { clientX: 50, clientY: 50 });
-    expect(useStore.getState().canvas.focus).toEqual({ kind: "polygon", index: 0 });
-
-    openHelp();
-    fireEvent.keyDown(document.body, { key: "Delete" });
-    expect(useStore.getState().canvas.polygons).toHaveLength(2);
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: "Delete" });
-    expect(useStore.getState().canvas.polygons).toHaveLength(1);
-  });
-
-  it("Ctrl+S does not save", async () => {
-    await renderPolygonCanvas([POLY_A, POLY_B], help);
-    openHelp();
-    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
-    await flush();
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("Escape closes only the help and leaves the focus", async () => {
-    const stage = await renderPolygonCanvas([POLY_A, POLY_B], help);
-    fireEvent.click(stage, { clientX: 50, clientY: 50 });
-    openHelp();
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(useStore.getState().canvas.focus).toEqual({ kind: "polygon", index: 0 });
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useStore.getState().canvas.focus).toBeNull();
+    fireEvent.click(stage, { clientX: 50, clientY: 50 });
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    expect(useStore.getState().canvas.polygons).toHaveLength(1);
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+    await flush();
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Help" })).toBeInTheDocument();
   });
 
-  it("Escape closes only the help and leaves a polygon in progress", async () => {
-    const stage = await renderPolygonCanvas([], help);
-    fireEvent.click(stage, { clientX: 600, clientY: 600 });
-    expect(useStore.getState().canvas.currentPolygon).toHaveLength(1);
-    openHelp();
+  it("opens no help for a ? typed on the notifications pane's heading, and opens it for one on the page", async () => {
+    closeEveryPane();
+    act(() => openPane(useStore.getState().dockModel, NOTIFICATIONS));
+    await renderPolygonCanvas([POLY_A, POLY_B], <HelpOpen />);
+    const heading = await PANE_FOCUS.heading();
+    heading.focus();
 
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(useStore.getState().canvas.currentPolygon).toHaveLength(1);
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(useStore.getState().canvas.currentPolygon).toHaveLength(0);
+    fireEvent.keyDown(heading, { key: "?" });
+    expect(screen.queryByRole("region", { name: "Help" })).not.toBeInTheDocument();
+    await openHelp();
   });
 });
 
@@ -2162,30 +2134,13 @@ describe("AnnotateTab with the notifications pane open", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(useStore.getState().canvas.currentPolygon).toHaveLength(0);
   });
-
-  it("the help overlay stays closed for a ? typed on the pane's heading", async () => {
-    await renderPolygonCanvas(
-      [POLY_A, POLY_B],
-      <>
-        {openPane()}
-        <HelpOverlay activeTab="annotate" />
-      </>,
-    );
-    const heading = await PANE_FOCUS.heading();
-    heading.focus();
-
-    fireEvent.keyDown(heading, { key: "?" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.keyDown(document.body, { key: "?" });
-    expect(screen.getByRole("dialog", { name: "Shortcuts" })).toBeInTheDocument();
-  });
 });
 
 describe("AnnotateTab as the dock's work area", () => {
   beforeEach(measureWindow);
 
-  it("keeps the canvas's edits, focus and view, its labels read once, through a pane's open, minimize, close and a reset", async () => {
-    act(() => useStore.getState().resetDockLayout());
+  it("keeps the canvas's edits, focus and view, its labels read once, as panes open and close beside it", async () => {
+    act(() => closeEveryPane());
     function Docked() {
       const model = useStore((s) => s.dockModel);
       return <Dock model={model} work={<AnnotateTab />} />;
@@ -2216,11 +2171,10 @@ describe("AnnotateTab as the dock's work area", () => {
 
     act(() => openPane(model(), NOTIFICATIONS));
     await PANE_FOCUS.heading();
-    act(() => minimizePane(model(), NOTIFICATIONS));
-    act(() => openPane(model(), NOTIFICATIONS));
+    act(() => openPane(model(), HELP));
     act(() => closePane(model(), NOTIFICATIONS));
     act(() => openPane(model(), NOTIFICATIONS));
-    act(() => useStore.getState().resetDockLayout());
+    act(() => closeEveryPane());
     await flush();
 
     const after = kept();
@@ -2862,8 +2816,8 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       );
     });
 
-    /** The Subjects pane over the canvas. */
-    const pane = () => within(screen.getByRole("region", { name: "Subjects" }));
+    /** The Layers pane beside the canvas. */
+    const pane = () => within(screen.getByRole("region", { name: "Layers" }));
 
     /** The accessible names of the pane's value buttons of `attribute`, in their order. */
     const valueNames = (attribute: string) =>
@@ -2876,7 +2830,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       boxes().filter((b) => b.subject === VALUED_SUBJECT && b.attributes[ATTRIBUTE] === value)
         .length;
 
-    it("lists every subject with its count in the Subjects pane, and under the active one its attribute's values, unset first, each with its digit, color and count", async () => {
+    it("lists every subject with its count in the Layers pane, and under the active one its attribute's values, unset first, each with its digit, color and count", async () => {
       const both = { ...VALUED, ...registryOf(SECOND_SUBJECT) };
       await mountValued(both);
       await dragOnCanvas(100, 100, 160, 220);
@@ -2911,7 +2865,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       });
     });
 
-    it("makes a subject active by a click on it in the Subjects pane, listing that subject's attributes alone", async () => {
+    it("makes a subject active by a click on it in the Layers pane, listing that subject's attributes alone", async () => {
       await mountValued({ ...VALUED, ...registryOf(SECOND_SUBJECT) });
       fireEvent.click(pane().getByRole("button", { name: new RegExp(`^${SECOND_SUBJECT},`) }));
       expect(useStore.getState().gui.active_subject).toBe(SECOND_SUBJECT);
@@ -2922,7 +2876,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       expect(pane().getByRole("group", { name: ATTRIBUTE })).toBeInTheDocument();
     });
 
-    it("sets the focused box's value and the active value by a click on a value in the Subjects pane, and with nothing focused the active value alone", async () => {
+    it("sets the focused box's value and the active value by a click on a value in the Layers pane, and with nothing focused the active value alone", async () => {
       await mountValued();
       await dragOnCanvas(100, 100, 160, 220);
       fireEvent.click(pane().getByRole("button", { name: new RegExp(`^2 ${VALUES[1]},`) }));
@@ -2940,7 +2894,7 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       );
     });
 
-    it("lists a further attribute's values in the Subjects pane without digits, a click setting them as the first's do", async () => {
+    it("lists a further attribute's values in the Layers pane without digits, a click setting them as the first's do", async () => {
       vi.spyOn(subjectsApi, "save").mockResolvedValue(LABEL_ANSWERS.registry_saved);
       await mountValued();
       fireEvent.click(pane().getByRole("button", { name: "Add attribute" }));
@@ -2961,13 +2915,12 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       expect(useStore.getState().activeValues[VALUED_SUBJECT]).toEqual({ size: "large" });
     });
 
-    it("reaches each command that grows the registry or the image's ratings from the Subjects pane by its name", async () => {
+    it("reaches each command that grows the registry from the Layers pane by its name", async () => {
       await mountValued();
       for (const name of [
         "New subject",
         "Add attribute",
         new RegExp(`^Add an? ${ATTRIBUTE} value$`),
-        "Add rating",
       ]) {
         expect(pane().getByRole("button", { name })).toBeEnabled();
       }
@@ -2975,21 +2928,27 @@ describe("AnnotateTab authoring writes what the annotator meant", () => {
       expect(screen.getByRole("dialog")).toHaveAccessibleName(`${VALUED_SUBJECT} color`);
     });
 
-    it("collapses the Subjects pane to its title and expands it again from the keyboard", async () => {
+    it("hides a subject's shapes by its row's visibility box, keeping the row, and shows them again for a shape drawn of it", async () => {
       await mountValued();
-      const title = pane().getByRole("button", { name: "Subjects" });
-      expect(title).toHaveAttribute("aria-expanded", "true");
-      title.focus();
-      await userEvent.keyboard("{Enter}");
-      expect(title).toHaveAttribute("aria-expanded", "false");
-      expect(pane().queryByRole("button", { name: /on this image$/ })).toBeNull();
+      await dragOnCanvas(100, 100, 160, 220);
+      await dragOnCanvas(500, 500, 500, 500);
+      expect(drawnBoxes()).toHaveLength(1);
+      const show = pane().getByRole("checkbox", { name: `Show ${VALUED_SUBJECT}` });
 
-      await userEvent.keyboard(" ");
-      expect(title).toHaveAttribute("aria-expanded", "true");
-      expect(pane().getByRole("button", { name: new RegExp(`^${VALUED_SUBJECT},`) })).toBeVisible();
+      fireEvent.click(show);
+      expect(show).not.toBeChecked();
+      expect(drawnBoxes()).toHaveLength(0);
+      expect(
+        pane().getByRole("button", { name: new RegExp(`^${VALUED_SUBJECT}, 1 on this image$`) }),
+      ).toBeInTheDocument();
+
+      await dragOnCanvas(300, 100, 360, 220);
+      await dragOnCanvas(500, 500, 500, 500);
+      expect(show).toBeChecked();
+      expect(drawnBoxes()).toHaveLength(2);
     });
 
-    it("switches the outlines between subject and attribute value from the Subjects pane's Color by", async () => {
+    it("switches the outlines between subject and attribute value from the Layers pane's Color by", async () => {
       await mountValued();
       pressHere("2");
       await dragOnCanvas(100, 100, 160, 220);
@@ -3646,6 +3605,48 @@ describe("AnnotateTab review symbology", () => {
     });
   });
 
+  it("Accept all accepts the drawn source's proposals alone, never a staged set's beside it", async () => {
+    vi.spyOn(api.annotate, "stagings").mockResolvedValue(ANNOTATE_ANSWERS.stagings);
+    const [staged] = ANNOTATE_ANSWERS.stagings.buckets;
+    const proposalsSpy = await mountReviewing();
+    proposalsSpy.mockImplementation((_, bucket) =>
+      Promise.resolve(bucket === BUCKET ? served() : ANNOTATE_ANSWERS.staged_proposals),
+    );
+    act(() => useStore.getState().rereadProposals());
+    await waitFor(() => expect(proposalsSpy).toHaveBeenCalledWith(IMG1, staged));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Accept all/ }));
+    await flush();
+
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy.mock.calls[0][0].gestures.decide).toEqual({
+      bucket: BUCKET,
+      verdicts: Object.fromEntries(UNDECIDED.map((p) => [p.index, "accepted"])),
+    });
+  });
+
+  it("keeps the chosen review source and the floor the person set when the photo changes", async () => {
+    const proposalsSpy = await mountReviewing();
+    const source = () => screen.getByRole("combobox", { name: "Review source" });
+    const floor = () => screen.getByRole("spinbutton", { name: "Confidence floor" });
+    const chosen = source().querySelector("option:checked")?.textContent;
+    expect(chosen).toBeTruthy();
+    fireEvent.change(floor(), { target: { value: "0.1" } });
+    await flush();
+
+    const second = loadHolding(IMG2, ANNOTATE_ANSWERS.review.annotations);
+    loadSpy.mockImplementation((path) => Promise.resolve(path === IMG2 ? second : LOADED.review));
+    act(() => changeSelection({ current_image_index: 1 }));
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(proposalsSpy).toHaveBeenCalledWith(IMG2, BUCKET));
+    await flush();
+
+    expect(useStore.getState().gui.dataset?.bucket).toBe(BUCKET);
+    expect(source().querySelector("option:checked")?.textContent).toBe(chosen);
+    expect(floor()).toHaveValue(0.1);
+  });
+
   it("a with nothing focused decides the first unreviewed item and focuses nothing", async () => {
     await mountReviewing();
     expect(useStore.getState().canvas.focus).toBeNull();
@@ -3723,8 +3724,8 @@ describe("AnnotateTab review symbology", () => {
     await mountToolDocument();
     await flush();
     await pressToolBox();
-    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: "Reject" })).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.keyDown(window, { key: "r" });
     await flush();
@@ -4133,8 +4134,8 @@ describe("AnnotateTab review symbology", () => {
     let pushSpy: MockInstance<typeof api.canvas.pushState>;
     const canvasPushes = () => pushSpy.mock.calls.at(-1)?.[0].shapes ?? [];
 
-    /** Mount over the flagged review document with its bucket as the Predictions and a staged
-     *  bucket of polygon proposals as the Proposals, its first box focused. */
+    /** Mount over the flagged review document with its bucket as the review source beside a
+     *  staged set of polygon proposals that is not drawn, its first box focused. */
     async function mountWithBoth() {
       pushSpy = vi.spyOn(api.canvas, "pushState").mockResolvedValue(null);
       loadSpy.mockImplementation(() => Promise.resolve(LOADED.review_flagged));
@@ -4160,9 +4161,7 @@ describe("AnnotateTab review symbology", () => {
         addPromptBox([200, 200, 260, 280]);
         setFoundBoxes([[400, 400, 440, 450]]);
       });
-    const labelsOff = () => act(() => useStore.getState().setVisible(false));
-    const view = (name: "toolbar-view-proposals" | "toolbar-view-predictions") =>
-      fireEvent.click(screen.getByText(name));
+    const labelsOff = () => act(() => useStore.getState().setLayers({ hiddenSubjects: [SUBJECT] }));
 
     const dotted = (marks: Mark[], kind: string) =>
       marks.filter((m) => m.dashed && m.kind === kind);
@@ -4177,39 +4176,38 @@ describe("AnnotateTab review symbology", () => {
     // nothing could not pass for agreement.
     const CASES: [string, () => void | Promise<void>, (drawn: Mark[]) => void][] = [
       [
-        "every View toggle on",
+        "every layer shown",
         () => {},
         (drawn) => {
-          expect(dotted(drawn, "polygon").length).toBeGreaterThan(0);
+          expect(dotted(drawn, "polygon")).toHaveLength(0);
           expect(dotted(drawn, "box").length).toBeGreaterThan(0);
           expect(drawn.some((m) => !m.dashed && m.kind === "box")).toBe(true);
           expect(drawn.some((m) => m.stroke === FLAG_MARK.color)).toBe(true);
         },
       ],
       [
-        "Labels off",
+        "the subject hidden",
         labelsOff,
         (drawn) => {
-          expect(dotted(drawn, "polygon").length).toBeGreaterThan(0);
           expect(dotted(drawn, "box").length).toBeGreaterThan(0);
           expect(drawn.some((m) => !m.dashed && m.stroke !== FLAG_MARK.color)).toBe(false);
           expect(drawn.some((m) => m.stroke === FLAG_MARK.color)).toBe(true);
         },
       ],
       [
-        "Proposals off",
-        () => view("toolbar-view-proposals"),
+        "the review source hidden",
+        () => act(() => useStore.getState().setLayers({ source: false })),
         (drawn) => {
-          expect(dotted(drawn, "polygon")).toHaveLength(0);
-          expect(dotted(drawn, "box").length).toBeGreaterThan(0);
+          expect(drawn.some((m) => m.dashed)).toBe(false);
+          expect(drawn.some((m) => !m.dashed && m.kind === "box")).toBe(true);
         },
       ],
       [
-        "Predictions off",
-        () => view("toolbar-view-predictions"),
+        "the flags hidden",
+        () => act(() => useStore.getState().setLayers({ flags: false })),
         (drawn) => {
-          expect(dotted(drawn, "box")).toHaveLength(0);
-          expect(dotted(drawn, "polygon").length).toBeGreaterThan(0);
+          expect(drawn.some((m) => m.stroke === FLAG_MARK.color)).toBe(false);
+          expect(dotted(drawn, "box").length).toBeGreaterThan(0);
         },
       ],
       [
@@ -4218,7 +4216,7 @@ describe("AnnotateTab review symbology", () => {
         (drawn) => expect(drawn.slice(-held.length)).toEqual(held),
       ],
       [
-        "Labels off over a held prompt",
+        "the subject hidden over a held prompt",
         () => {
           labelsOff();
           hold();
@@ -4435,10 +4433,21 @@ describe("AnnotateTab engine prompt", () => {
     const proposals = vi
       .spyOn(api.annotate, "proposals")
       .mockResolvedValue(ANNOTATE_ANSWERS.staged_proposals);
+    // The backend moves the selection's bucket to the source asked for, the rest staying.
+    const select = vi.spyOn(api.dataset, "select").mockImplementation(({ bucket }) => {
+      const held = useStore.getState().gui.dataset;
+      if (!held) throw new Error("the store holds no selection to move");
+      return Promise.resolve({
+        selection: { ...held, bucket },
+        annotations_present: true,
+        predictions_present: false,
+        label_problem: null,
+      });
+    });
     render(<AnnotateTab />);
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(1));
     await flush();
-    return { propose, stagings, proposals };
+    return { propose, stagings, proposals, select };
   }
 
   it("armed, clicks in point mode hold point prompts and place no point until Propose sends them", async () => {
@@ -4586,7 +4595,7 @@ describe("AnnotateTab engine prompt", () => {
     ]);
   });
 
-  it("shows the answered proposals under their shape's tool and focuses the first, the bucket unselected, raising no message", async () => {
+  it("draws the answered proposals as the review source under their shape's tool and focuses the first, raising no message", async () => {
     const { stagings, proposals } = await mountArmed("point");
     stagings.mockResolvedValue(ANNOTATE_ANSWERS.stagings);
     fireEvent.click(stage(), { clientX: 120, clientY: 340 });
@@ -4595,8 +4604,8 @@ describe("AnnotateTab engine prompt", () => {
     await flush();
 
     await waitFor(() => expect(proposals).toHaveBeenCalledWith(IMG1, BUCKET));
-    expect(useStore.getState().gui.dataset?.bucket).toBeNull();
-    expect(screen.getByTestId("toolbar")).toHaveAttribute("data-view-proposals", "true");
+    await waitFor(() => expect(useStore.getState().gui.dataset?.bucket).toBe(BUCKET));
+    expect(useStore.getState().annotateUi.layers.source).toBe(true);
     expect(listed()).toEqual([]);
     await waitFor(() =>
       expect(useStore.getState().canvas.focus).toEqual({
@@ -4609,7 +4618,7 @@ describe("AnnotateTab engine prompt", () => {
     expect(useStore.getState().gui.mode).toBe("polygon");
   });
 
-  it("serves a staging beside the selected bucket's proposals, each decided in its own bucket", async () => {
+  it("draws the chosen source's proposals alone beside a staged set, deciding them in their bucket", async () => {
     const { stagings, proposals } = await mountArmed("box");
     const selected = ANNOTATE_ANSWERS.buckets.single;
     changeSelection({ bucket: selected });
@@ -4622,19 +4631,19 @@ describe("AnnotateTab engine prompt", () => {
     await waitFor(() => expect(proposals).toHaveBeenCalledWith(expect.any(String), BUCKET));
     await flush();
 
-    // The selected bucket's box proposal draws as a dotted box, the staging's as polygons.
+    // The chosen source's box proposal draws as a dotted box, and focus never reaches the staged set.
     expect(dottedRects()).toHaveLength(1);
     fireEvent.keyDown(window, { key: "ArrowDown" });
     await flush();
     expect(useStore.getState().canvas.focus).toEqual({
       kind: "proposal",
       index: 0,
-      bucket: BUCKET,
+      bucket: selected,
     });
     fireEvent.keyDown(window, { key: "a" });
     await flush();
     expect(saveSpy.mock.calls[0][0]).toMatchObject({
-      gestures: { decide: { bucket: BUCKET, verdicts: { 0: "accepted" } } },
+      gestures: { decide: { bucket: selected, verdicts: { 0: "accepted" } } },
     });
   });
 
@@ -4730,8 +4739,7 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
   const stage = () => screen.getByTestId("canvas-stage");
   const propose = () => fireEvent.click(screen.getByRole("button", { name: "toolbar-propose" }));
   const find = () => fireEvent.click(screen.getByRole("button", { name: "toolbar-phrase" }));
-  const toggleProposalsView = () =>
-    fireEvent.click(screen.getByRole("button", { name: "toolbar-view-proposals" }));
+  const rereadProposals = () => act(() => useStore.getState().rereadProposals());
 
   /** The sentence of each entry the canvas shows in place, in the order it shows them. */
   const standing = () =>
@@ -4798,8 +4806,7 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
     expect(standing()).toEqual([PROPOSALS]);
 
     stagings.mockResolvedValue(ANNOTATE_ANSWERS.no_stagings);
-    toggleProposalsView();
-    toggleProposalsView();
+    rereadProposals();
     await flush();
 
     expect(standing()).toEqual([]);
@@ -5053,12 +5060,13 @@ describe("AnnotateTab refusals on the canvas, each kind on its own line", () => 
     });
 
     it("a landed proposals read and another failed one touch no other kind's", async () => {
-      toggleProposalsView();
+      stagings.mockResolvedValue(ANNOTATE_ANSWERS.no_stagings);
+      rereadProposals();
       await flush();
       expect(standing()).toEqual([GESTURE, PROMPT, FIND]);
 
       stagings.mockRejectedValue(new Error("disk busy"));
-      toggleProposalsView();
+      rereadProposals();
       await flush();
       expect(standing()).toEqual([GESTURE, PROMPT, FIND, "Could not load proposals: disk busy"]);
     });
@@ -5479,7 +5487,7 @@ describe("AnnotateTab while the canvas holds no document of the image in view", 
   it("offers no Accept and counts no item of the image left before the next image's labels land", async () => {
     await moveWithNextLoadHeld();
 
-    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).toHaveAttribute("aria-disabled", "true");
     expect(scopeCounts()).toEqual(["all (0)", "unreviewed (0)", "flagged (0)"]);
   });
 
@@ -5542,7 +5550,7 @@ describe("AnnotateTab while the canvas holds no document of the image in view", 
     expect(flagged.flags.filter((f) => f.resolution === null)).not.toEqual([]);
     await moveWithNextLoadHeld(flagged);
 
-    expect(screen.getByRole("button", { name: "Flag" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Flag" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("draws none of the polygon left in progress on the image left before the next image's labels land", async () => {
@@ -5624,8 +5632,8 @@ describe("AnnotateTab while the canvas holds no document of the image in view", 
 
     expect(screen.getByTestId("toolbar")).toHaveAttribute("data-save-disabled", "true");
     const flag = screen.getByRole("button", { name: "Flag" });
-    expect(flag).toBeDisabled();
-    expect(flag).toHaveAttribute("title", "Loading this image's labels");
+    expect(flag).toHaveAttribute("aria-disabled", "true");
+    expect(flag).toHaveAccessibleDescription("Loading this image's labels");
   });
 
   it("adds no box drawn on an image whose first load was refused, and states no unsaved work", async () => {

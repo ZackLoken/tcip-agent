@@ -27,7 +27,8 @@ interface AnnotationShapesProps extends ToolContent {
   focused: ReviewItem | null;
   hoveredIdx: number | null;
   draggingIdx: number | undefined;
-  renderLabels: boolean;
+  /** The subjects whose shapes the Layers pane hides. */
+  hiddenSubjects: readonly string[];
   widths: ReturnType<typeof strokeWidths>;
   /** The subject registry, whose attributes an annotation is colored and tagged by. */
   registry: RegistrySubjects;
@@ -44,16 +45,15 @@ export const AnnotationShapes = memo(function AnnotationShapes({
   focused,
   hoveredIdx,
   draggingIdx,
-  renderLabels,
+  hiddenSubjects,
   widths,
   registry,
   colorBy,
 }: AnnotationShapesProps) {
   useSubjectColors(); // re-render on a recolor: the symbols below read subjectColor fresh
-  if (!renderLabels) return null;
   const isFocused = (shape: ReviewItem["shape"], i: number) => focusesAnnotation(focused, shape, i);
   const visible = (kind: "box" | "derived" | "polygon" | "point", subject: string, at: boolean) =>
-    shapeVisible({ kind, mode, subject, activeSubject, focused: at });
+    shapeVisible({ kind, mode, subject, activeSubject, focused: at, hiddenSubjects });
   // The legend carries the standing symbology; a shape is named on the canvas only while focused,
   // and carries the attribute value it holds.
   const drawn = (

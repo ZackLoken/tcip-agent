@@ -83,7 +83,7 @@ export function ProjectBreadcrumb() {
   async function switchDate(newDate: string, current: ReadProject, selected: DatasetSelection) {
     setMenu(null);
     if (newDate === selected.date) return;
-    const { subject, bucket } = choiceForDate(current.tree, newDate, selected.subject);
+    const { subject, bucket } = choiceForDate(current.tree, newDate, selected);
     await startOpen(current, newDate, subject, bucket);
   }
 

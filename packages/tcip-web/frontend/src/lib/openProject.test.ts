@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/api/client";
 import type { SessionWrite } from "@/api/types.generated";
-import { openKey, openWithDefaults, startOpen } from "@/lib/openProject";
+import { choiceForDate, openKey, openWithDefaults, startOpen } from "@/lib/openProject";
 import { useStore } from "@/store";
 import { selectStanding } from "@/store/slices/notifications";
 import { openedAs, PICKER } from "@/test/projectRecords";
@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks());
 
 describe("openWithDefaults", () => {
-  it("opens on the newest LABELED date, not the newest date (which would be blank)", async () => {
+  it("opens on the newest LABELED date, not the newest date (which would be blank), drawing no review source", async () => {
     const { captures, subjects, subjects_by_date, buckets_by_date } = VALLEY.tree;
     const dates = captures.map((c) => c.name);
     const labeled = dates.filter((date) => subjects_by_date[date].length > 0).at(-1)!;
@@ -43,7 +43,8 @@ describe("openWithDefaults", () => {
     const arg = vi.mocked(api.dataset.select).mock.calls[0][0];
     expect(arg.date).toBe(labeled);
     expect(arg.subject).toBe(subjects_by_date[labeled][0]);
-    expect(arg.bucket).toBe(buckets_by_date[labeled][0]);
+    expect(buckets_by_date[labeled]).not.toEqual([]);
+    expect(arg.bucket).toBeNull();
   });
 
   it("falls back to the newest date when nothing is labeled yet (empty project)", async () => {
@@ -73,6 +74,25 @@ describe("openWithDefaults", () => {
     expect(api.dataset.select).not.toHaveBeenCalled();
     expect(useStore.getState().gui.dataset).toBeNull();
     expect(useStore.getState().openProject).toEqual(openedAs(EMPTY).project);
+  });
+});
+
+describe("the choice a change of date keeps", () => {
+  const { captures, buckets_by_date } = VALLEY.tree;
+  const listing = captures.map((c) => c.name).find((d) => buckets_by_date[d].length > 0)!;
+  const other = captures.map((c) => c.name).find((d) => d !== listing)!;
+  const [source] = buckets_by_date[listing];
+
+  it("keeps the review source chosen on a date that lists it", () => {
+    expect(choiceForDate(VALLEY.tree, listing, { subject: null, bucket: source }).bucket).toBe(
+      source,
+    );
+  });
+
+  it("draws none on a date that does not list it, and none where none was chosen", () => {
+    expect(buckets_by_date[other]).not.toContain(source);
+    expect(choiceForDate(VALLEY.tree, other, { subject: null, bucket: source }).bucket).toBeNull();
+    expect(choiceForDate(VALLEY.tree, listing, { subject: null, bucket: null }).bucket).toBeNull();
   });
 });
 

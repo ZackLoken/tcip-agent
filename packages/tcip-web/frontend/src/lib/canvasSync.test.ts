@@ -122,7 +122,7 @@ describe("buildAnnotateShapes", () => {
     ],
     mode: "polygon",
     activeSubject: "subject_a",
-    visible: true,
+    hiddenSubjects: [],
     colorFor: subjectColor,
     registry: {},
     colorBy: "attribute" as const,
@@ -196,7 +196,7 @@ describe("buildAnnotateShapes", () => {
     });
   });
 
-  it("the labels toggle hides every committed shape and no draft, exactly like the canvas", () => {
+  it("hiding every subject hides every committed shape and no draft, exactly like the canvas", () => {
     const draft = draftStrokes({
       mode: "polygon",
       currentPolygon: [[1, 1]],
@@ -204,12 +204,14 @@ describe("buildAnnotateShapes", () => {
       cutStart: null,
       cursor: null,
     });
-    expect(buildAnnotateShapes({ ...base, visible: false })).toEqual([]);
-    expect(buildAnnotateShapes({ ...base, visible: false, draft })).toHaveLength(1);
+    expect(buildAnnotateShapes({ ...base, hiddenSubjects: ["subject_a", "other"] })).toEqual([]);
+    expect(
+      buildAnnotateShapes({ ...base, hiddenSubjects: ["subject_a", "other"], draft }),
+    ).toHaveLength(1);
     expect(
       buildAnnotateShapes({
         ...base,
-        visible: false,
+        hiddenSubjects: ["subject_a", "other"],
         mode: "box",
         drawingBox: { x1: 1, y1: 2, x2: 3, y2: 4, subject: "subject_a" },
       }),
@@ -386,12 +388,12 @@ describe("buildAnnotateShapes", () => {
     expect(shapes.filter((s) => s.kind === "point")).toHaveLength(1);
   });
 
-  it("the labels toggle hides points too", () => {
+  it("hiding a subject hides its points too", () => {
     expect(
       buildAnnotateShapes({
         ...base,
         mode: "point",
-        visible: false,
+        hiddenSubjects: ["subject_a"],
         points: [{ x: 1, y: 1, subject: "subject_a", attributes: {}, iscrowd: false }],
       }),
     ).toEqual([]);
@@ -519,10 +521,10 @@ describe("buildAnnotateShapes", () => {
     expect(shapes.at(-1)?.label).toContain("open?");
   });
 
-  it("pushes a placed flag under Labels off beside no committed shape, as the canvas draws it", () => {
+  it("pushes a placed flag with every subject hidden beside no committed shape, as the canvas draws it", () => {
     const shapes = buildAnnotateShapes({
       ...base,
-      visible: false,
+      hiddenSubjects: ["subject_a", "other"],
       flagMarks: [
         {
           at: [12.04, 30],
@@ -648,7 +650,7 @@ describe("the shapes the server render is fed", () => {
     boxes: [],
     points: [],
     activeSubject: "subject_a",
-    visible: true,
+    hiddenSubjects: [],
     colorFor: subjectColor,
     registry: {},
     colorBy: "attribute" as const,
@@ -716,7 +718,7 @@ describe("buildAnnotateShapes proposals", () => {
     points: [],
     mode: "polygon",
     activeSubject: "subject_a",
-    visible: true,
+    hiddenSubjects: [],
     colorFor: subjectColor,
     registry: {},
     colorBy: "attribute" as const,
@@ -794,11 +796,11 @@ describe("buildAnnotateShapes proposals", () => {
     expect(shapes[0].label).toBeNull();
   });
 
-  it("keeps the proposals under Labels off, as the canvas draws them", () => {
+  it("keeps the proposals with every subject hidden, as the canvas draws them", () => {
     expect(
       buildAnnotateShapes({
         ...base,
-        visible: false,
+        hiddenSubjects: ["subject_a", "other"],
         proposals: [proposal({ bbox: [1, 2, 11, 12] })],
       }),
     ).toEqual([expect.objectContaining({ kind: "box", xyxy: [1, 2, 11, 12], tag: "proposal" })]);
@@ -812,7 +814,7 @@ describe("buildAnnotateShapes held prompts", () => {
     points: [],
     mode: "box",
     activeSubject: "subject_a",
-    visible: true,
+    hiddenSubjects: [],
     colorFor: subjectColor,
     registry: {},
     colorBy: "attribute" as const,
@@ -854,8 +856,12 @@ describe("buildAnnotateShapes held prompts", () => {
     expect(shapes.map((s) => s.color)).toEqual(Array(3).fill(NO_SUBJECT_DRAFT_COLOR));
   });
 
-  it("keeps them under Labels off, as the canvas draws them", () => {
-    const shapes = buildAnnotateShapes({ ...base, visible: false, pendingPrompts });
+  it("keeps them with every subject hidden, as the canvas draws them", () => {
+    const shapes = buildAnnotateShapes({
+      ...base,
+      hiddenSubjects: ["subject_a", "other"],
+      pendingPrompts,
+    });
     expect(shapes.map((s) => s.tag)).toEqual(Array(3).fill("held_prompt"));
   });
 });
@@ -864,7 +870,14 @@ describe("shapeVisible", () => {
   // The Annotate canvas imports this predicate instead of restating it, so the GUI and the agent's
   // mirror cannot disagree about which shapes are on screen.
   const at = (kind: "box" | "derived" | "polygon" | "point", mode: string, subject: string) =>
-    shapeVisible({ kind, mode, subject, activeSubject: "subject_a", focused: false });
+    shapeVisible({
+      kind,
+      mode,
+      subject,
+      activeSubject: "subject_a",
+      focused: false,
+      hiddenSubjects: [],
+    });
 
   it("shows each kind for the active subject in its own tool mode only", () => {
     for (const kind of ["box", "polygon", "point"] as const) {
@@ -885,8 +898,32 @@ describe("shapeVisible", () => {
     for (const kind of ["box", "polygon", "point"] as const) {
       for (const mode of ["box", "polygon", "point"]) {
         expect(
-          shapeVisible({ kind, mode, subject: "other", activeSubject: "subject_a", focused: true }),
+          shapeVisible({
+            kind,
+            mode,
+            subject: "other",
+            activeSubject: "subject_a",
+            focused: true,
+            hiddenSubjects: [],
+          }),
         ).toBe(kind === mode);
+      }
+    }
+  });
+
+  it("hides every shape of a hidden subject, the active and the focused one too", () => {
+    for (const kind of ["box", "polygon", "point"] as const) {
+      for (const subject of ["subject_a", "other"]) {
+        expect(
+          shapeVisible({
+            kind,
+            mode: kind,
+            subject,
+            activeSubject: "subject_a",
+            focused: true,
+            hiddenSubjects: [subject],
+          }),
+        ).toBe(false);
       }
     }
   });

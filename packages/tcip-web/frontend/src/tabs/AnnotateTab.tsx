@@ -22,14 +22,14 @@ import { AnnotateLegend } from "@/components/annotate/AnnotateLegend";
 import { AnnotationShapes } from "@/components/annotate/AnnotationShapes";
 import { FlagMarks } from "@/components/annotate/FlagMarks";
 import { InProgressPolygon } from "@/components/annotate/InProgressPolygon";
+import { LayersPanel } from "@/components/annotate/LayersPanel";
 import { PointOverlay } from "@/components/annotate/PointOverlay";
 import { ProposalShapes } from "@/components/annotate/ProposalShapes";
 import { ReviewStrip } from "@/components/annotate/ReviewStrip";
 import { SnapIndicator } from "@/components/annotate/SnapIndicator";
-import { SubjectsPane } from "@/components/annotate/SubjectsPane";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { CanvasStage } from "@/components/Canvas/CanvasStage";
-import { InCommandRow } from "@/components/Dock";
+import { InCommandRow, InLayersPane, InReviewRow } from "@/components/Dock";
 import { NotificationItem } from "@/components/Notifications";
 import { TabHeading } from "@/components/TabHeading";
 import { useBandSelection } from "@/hooks/useBandSelection";
@@ -65,7 +65,6 @@ import {
   polygonAt,
   withRing,
 } from "@/lib/polygonGeometry";
-import { refusedRegistryKey, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
 import {
   decisionTarget,
   flagPlaces,
@@ -87,6 +86,7 @@ import {
   type ReviewItem,
   type StepScope,
 } from "@/lib/reviewItems";
+import { reviewSources } from "@/lib/reviewSources";
 import { postHeldContributions } from "@/lib/sessionLifecycle";
 import { useSubjectColors } from "@/lib/subjectColors";
 import {
@@ -115,12 +115,11 @@ import {
   labelsRefusal,
   loadedFor,
 } from "@/store/slices/canvas";
-import { valueTarget } from "@/store/slices/gui";
+import { datasetIdentityChanged, valueTarget } from "@/store/slices/gui";
 import {
   isFinished,
   TOOL_ARRAY,
   type DrawingBox,
-  type AnnotateView,
   type PolygonShape,
   type Proposal,
   type SubjectState,
@@ -286,33 +285,29 @@ export function AnnotateTab() {
     composite,
   });
 
-  // ── Proposals: the selected bucket's and every staging of the image, paired and decided
-  // server-side, each carrying its bucket ──
+  // ── Proposals: every staged set of the image, named in the review strip, and the one review
+  // source the selection holds, the only one drawn, paired and decided server-side ──
   const bucket = dataset === null ? null : dataset.bucket;
-  // Hiding either while annotating is recorded on the mark the person then makes.
-  const [shown, setShown] = useState<AnnotateView>({ proposals: true, predictions: true });
-  const predictionsShown = !!bucket && shown.predictions;
+  const layers = annotateUi.layers;
   const proposalRereads = useStore((s) => s.proposalRereads);
   const rereadProposals = useStore((s) => s.rereadProposals);
-  // Each bucket's proposals answer, whole, in the order the canvas draws them.
+  // Each staged set's answer and the chosen source's, whole; `staged` the sets the image holds.
   const [served, setServed] = useState<{
     key: string;
+    staged: string[];
     answers: { bucket: string; answer: ServedProposals }[];
   } | null>(null);
   // Proposals pair by document index, so a new document makes the held ones stale: the key
   // carries the re-reads asked for, whichever editor asked.
-  const proposalKey = `${imgPath ?? ""}\0${predictionsShown ? bucket : ""}\0${shown.proposals}\0${proposalRereads}`;
+  const proposalKey = `${imgPath ?? ""}\0${bucket ?? ""}\0${proposalRereads}`;
   useEffect(() => {
     const image = imageInView;
     if (!image) return;
     let canceled = false;
     void (async () => {
       try {
-        const staged = shown.proposals ? (await api.annotate.stagings(image.path)).buckets : [];
-        const buckets = [
-          ...(predictionsShown ? [bucket] : []),
-          ...staged.filter((b) => b !== bucket),
-        ];
+        const staged = (await api.annotate.stagings(image.path)).buckets;
+        const buckets = bucket === null || staged.includes(bucket) ? staged : [...staged, bucket];
         const answers = await Promise.all(
           buckets.map((b) => api.annotate.proposals(image.path, b)),
         );
@@ -320,6 +315,7 @@ export function AnnotateTab() {
         actSucceeded("proposals", image);
         setServed({
           key: proposalKey,
+          staged,
           answers: answers.map((answer, i) => ({ bucket: buckets[i], answer })),
         });
       } catch (e) {
@@ -381,7 +377,8 @@ export function AnnotateTab() {
         mountedRef.current && now?.subject === subject && currentImage(now)?.path === sent.path;
       if (inView) {
         focusOnServeRef.current = answer.bucket;
-        setShown((v) => ({ ...v, proposals: true }));
+        useStore.getState().setLayers({ source: true });
+        await chooseSource(answer.bucket);
         rereadProposals();
       } else {
         const noun = answer.proposal_count === 1 ? "proposal" : "proposals";
@@ -427,36 +424,67 @@ export function AnnotateTab() {
     }
   }
 
+  /** Draw `next` as the review source, or none: the selection's bucket, which the backend holds,
+   *  moves to it, the photo and its position staying. A refusal stands on the proposals' slot. */
+  async function chooseSource(next: string | null) {
+    const now = useStore.getState().gui.dataset;
+    if (!now || now.bucket === next) return;
+    const { dataset_root, subject, date } = now;
+    try {
+      const { selection } = await api.dataset.select({ dataset_root, subject, date, bucket: next });
+      const held = useStore.getState().gui.dataset;
+      if (held && !datasetIdentityChanged(held, selection)) {
+        useStore.getState().patchGui({ dataset: { ...held, bucket: selection.bucket } });
+      }
+    } catch (e) {
+      refuseAct("proposals", `Could not draw that review source: ${messageOf(e)}`, liveImage());
+    }
+  }
+
+  const servedNow = served?.key === proposalKey ? served : null;
+  const sourceAnswer = servedNow?.answers.find((a) => a.bucket === bucket)?.answer ?? null;
+  // The name each staged set was offered under, so a source kept onto a photo that does not
+  // stage it reads as it did where it was chosen.
+  const offeredNamesRef = useRef(new Map<string, string>());
+  const sources = useMemo(
+    () =>
+      reviewSources(
+        servedNow?.answers.filter((a) => servedNow.staged.includes(a.bucket)) ?? [],
+        bucket,
+        offeredNamesRef.current,
+      ),
+    [servedNow, bucket],
+  );
+  useEffect(() => {
+    for (const { bucket: offered, name } of sources) {
+      if (servedNow?.staged.includes(offered)) offeredNamesRef.current.set(offered, name);
+    }
+  }, [sources, servedNow]);
+  const sourceName = sources.find((s) => s.bucket === bucket)?.name ?? null;
+  const sourceHere = sourceAnswer !== null && sourceAnswer.proposals.length > 0;
   // Proposals pair with the canvas's shapes, so none are reviewed beside another image's document.
-  const reviewing = inView && served?.key === proposalKey && served.answers.length > 0;
+  const reviewing = inView && layers.source && sourceHere;
   // The canvas and the strip read each proposal with the bucket it came from.
   const proposals: Proposal[] = useMemo(
     () =>
-      reviewing
-        ? served.answers.flatMap(({ bucket: from, answer }) =>
-            answer.proposals.map((p) => ({ ...p, bucket: from })),
-          )
+      reviewing && bucket !== null && sourceAnswer
+        ? sourceAnswer.proposals.map((p) => ({ ...p, bucket }))
         : [],
-    [reviewing, served],
+    [reviewing, sourceAnswer, bucket],
   );
-  const operatingPoint = reviewing
-    ? (served.answers.find((a) => a.bucket === bucket)?.answer.operating_point ?? null)
-    : null;
+  const operatingPoint = reviewing ? (sourceAnswer?.operating_point ?? null) : null;
+  const scored = proposals.some((p) => p.score !== null);
 
   // ── The review path: items, filters, order and focus ───────────────────────
 
-  // The confidence floor starts at the bucket's validated operating point and is the person's
-  // to move, kept per bucket so another bucket starts at its own.
-  const [confidenceEntry, setConfidenceEntry] = useState<{
-    bucket: string;
-    value: number | null;
-  } | null>(null);
+  // The confidence floor starts at the source's validated operating point and is the person's
+  // to move; the value the person sets stays across photos and dates for that source.
   const [matchFilter, setMatchFilter] = useState<ItemFilters["match"]>("all");
   const [scope, setScope] = useState<StepScope>("all");
   const filters: ItemFilters = {
     confidence:
-      confidenceEntry?.bucket === bucket
-        ? confidenceEntry.value
+      annotateUi.confidence && annotateUi.confidence.bucket === bucket
+        ? annotateUi.confidence.value
         : operatingPoint?.kind === "conf_admitted"
           ? operatingPoint.conf
           : null,
@@ -464,7 +492,9 @@ export function AnnotateTab() {
   };
   function setFilters(next: ItemFilters) {
     setMatchFilter(next.match);
-    if (bucket) setConfidenceEntry({ bucket, value: next.confidence });
+    if (bucket && next.confidence !== filters.confidence) {
+      useStore.getState().setConfidence({ bucket, value: next.confidence });
+    }
   }
   const [matchesOf] = useState(matchTypes);
   const matches = useMemo(
@@ -482,9 +512,21 @@ export function AnnotateTab() {
         matches,
         reviewing,
         flags: onPage.flags,
-      }),
+      }).filter(
+        (item) =>
+          item.kind !== "annotation" || !layers.hiddenSubjects.includes(item.annotation.subject),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onPage.boxes, onPage.polygons, onPage.points, onPage.flags, proposals, matches, reviewing],
+    [
+      onPage.boxes,
+      onPage.polygons,
+      onPage.points,
+      onPage.flags,
+      proposals,
+      matches,
+      reviewing,
+      layers.hiddenSubjects,
+    ],
   );
   const kept = useMemo(
     () => keptItems(items, filters),
@@ -607,9 +649,9 @@ export function AnnotateTab() {
   const [flagsOpen, setFlagsOpen] = useState(false);
   const openFlags = onPage.flags.filter((f) => f.resolution === null);
   const flagMarks = useMemo(
-    () => flagPlaces(openFlags, drawnProposals),
+    () => (layers.flags ? flagPlaces(openFlags, drawnProposals) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onPage.flags, drawnProposals],
+    [onPage.flags, drawnProposals, layers.flags],
   );
   async function raiseFlag(text: string): Promise<boolean> {
     const answer = await save({ gestures: { flag: [flagRequest(text, focused)] } });
@@ -628,7 +670,7 @@ export function AnnotateTab() {
       gestures: {
         complete: { [subject]: next },
         rect: null,
-        proposals_hidden: !shown.proposals || (!!bucket && !shown.predictions),
+        proposals_hidden: !layers.source,
       },
     });
     if (before !== "negative" && stateOf() === "negative") {
@@ -720,7 +762,7 @@ export function AnnotateTab() {
             flagMarks,
             mode,
             activeSubject,
-            visible: annotateUi.visible,
+            hiddenSubjects: layers.hiddenSubjects,
             colorFor: subjectColor,
             registry,
             colorBy,
@@ -759,7 +801,7 @@ export function AnnotateTab() {
     imgPath,
     mode,
     activeSubject,
-    annotateUi.visible,
+    layers.hiddenSubjects,
     annotateUi.cut,
     annotateUi.pendingPrompts,
     annotateUi.draggingVertex,
@@ -1158,10 +1200,22 @@ export function AnnotateTab() {
   // No subject selected → an authored shape has nowhere to attach and the backend save rejects
   // it. Refuse to start a drawing and say so, once (not per click).
   const noSubjectNoticeRef = useRef<string | null>(null);
+  /** Show `subject`'s layer when the Layers pane hides it, so no shape is drawn unseen. */
+  function showLayer(subject: string) {
+    const { hiddenSubjects } = useStore.getState().annotateUi.layers;
+    if (hiddenSubjects.includes(subject)) {
+      useStore
+        .getState()
+        .setLayers({ hiddenSubjects: hiddenSubjects.filter((s) => s !== subject) });
+    }
+  }
   /** The active subject an authored shape attaches to, or null, said once per image, with none, as
    *  a refused `kind` act. */
   function requireSubject(kind: ActKind): string | null {
-    if (activeSubject) return activeSubject;
+    if (activeSubject) {
+      showLayer(activeSubject);
+      return activeSubject;
+    }
     if (noSubjectNoticeRef.current !== imgPath) {
       noSubjectNoticeRef.current = imgPath;
       refuseAct(kind, "Choose a subject first.", liveImage());
@@ -1208,11 +1262,7 @@ export function AnnotateTab() {
     },
     {
       keys: K.hideProposals.keys,
-      action: () =>
-        setShown((v) => {
-          const any = v.proposals || v.predictions;
-          return { proposals: !any, predictions: !any };
-        }),
+      action: () => useStore.getState().setLayers({ source: !layers.source }),
     },
     {
       keys: K.stream.keys,
@@ -1315,6 +1365,20 @@ export function AnnotateTab() {
   const outsideImage = (ix: number, iy: number) =>
     imgW > 0 && imgH > 0 && (ix < 0 || iy < 0 || ix > imgW || iy > imgH);
 
+  /** The index of the point nearest (ix, iy) within a point's reach, of the points whose subject
+   *  is shown; null when none is. */
+  function pointAt(ix: number, iy: number): number | null {
+    const shown = canvas.points.flatMap((p, i) =>
+      layers.hiddenSubjects.includes(p.subject) ? [] : [i],
+    );
+    const hit = findHitPoint(
+      [ix, iy],
+      shown.map((i) => canvas.points[i]),
+      POINT_HIT_CANVAS / view.scale,
+    );
+    return hit === null ? null : shown[hit];
+  }
+
   /** Focus the smallest box the canvas draws that holds (ix, iy), or clear the focus when none
    *  does; whether one was focused. */
   function selectBoxAt(ix: number, iy: number): boolean {
@@ -1327,6 +1391,7 @@ export function AnnotateTab() {
         subject: b.subject,
         activeSubject,
         focused: i === focusedIdx,
+        hiddenSubjects: layers.hiddenSubjects,
       });
       const area = (b.x2 - b.x1) * (b.y2 - b.y1);
       if (drawn && ix >= b.x1 && ix <= b.x2 && iy >= b.y1 && iy <= b.y2 && area < hitArea) {
@@ -1352,7 +1417,7 @@ export function AnnotateTab() {
       // A press on an existing point selects it and picks it up; the whole mark is the handle.
       // Missing every point does nothing here: the click (see onClick) places a new one, so a
       // single click both authors and a press-drag repositions without a mode or modifier.
-      const hit = findHitPoint([ix, iy], canvas.points, POINT_HIT_CANVAS / view.scale);
+      const hit = pointAt(ix, iy);
       if (hit !== null) {
         setFocus({ kind: "point", index: hit });
         pushUndo(); // one snapshot per drag; the drag itself pushes none
@@ -1449,6 +1514,12 @@ export function AnnotateTab() {
   // One bbox per polygon (recomputed only when the polygon list changes) lets the hover
   // scan reject most polygons with four comparisons before the O(vertices) ray-cast.
   const polygonBboxes = useMemo(() => computePolygonBboxes(canvas.polygons), [canvas.polygons]);
+  // A hidden subject's polygon holds no ring a press can land in; indices stay the canvas's own.
+  const hittablePolygons = useMemo(
+    () =>
+      canvas.polygons.map((p) => (layers.hiddenSubjects.includes(p.subject) ? { rings: [] } : p)),
+    [canvas.polygons, layers.hiddenSubjects],
+  );
 
   // rAF-throttle mouse moves: coalesce a burst of pointer events into one update per frame.
   // The ref always holds the freshest closure, so a re-render between scheduling and the
@@ -1535,7 +1606,7 @@ export function AnnotateTab() {
 
     // Polygon hover detection (bbox-prefiltered)
     if (mode === "polygon" && canvas.currentPolygon.length === 0) {
-      const hover = polygonAt(canvas.polygons, [ix, iy], polygonBboxes);
+      const hover = polygonAt(hittablePolygons, [ix, iy], polygonBboxes);
       if (hover !== annotateUi.hoveredPolygonIdx) setHoveredPolygon(hover);
     }
   };
@@ -1602,6 +1673,7 @@ export function AnnotateTab() {
         const { activeValues } = useStore.getState();
         const attributes = { ...activeValues[drawing.subject] };
         const before = useStore.getState().canvas.boxes.length;
+        showLayer(drawing.subject);
         counted(() => add("boxes", { x1, y1, x2, y2, subject: drawing.subject, attributes }));
         if (useStore.getState().canvas.boxes.length > before) {
           setFocus({ kind: "box", index: before });
@@ -1654,7 +1726,7 @@ export function AnnotateTab() {
       if (!cutStart) {
         // No start pending: a click inside any polygon (re)selects it (an endpoint must fall
         // outside the ring); only a click outside every polygon places the start.
-        const hitIdx = polygonAt(canvas.polygons, [ix, iy]);
+        const hitIdx = polygonAt(hittablePolygons, [ix, iy]);
         if (hitIdx !== null) {
           setFocus({ kind: "polygon", index: hitIdx });
           return;
@@ -1712,7 +1784,7 @@ export function AnnotateTab() {
       // Selection parity with Stream off: when no polygon is in progress, a click on an
       // existing polygon selects it, and empty space deselects before anything streams.
       if (canvas.currentPolygon.length === 0) {
-        const hit = polygonAt(canvas.polygons, [ix, iy]);
+        const hit = polygonAt(hittablePolygons, [ix, iy]);
         if (hit !== null) {
           setFocus({ kind: "polygon", index: hit });
           return;
@@ -1737,7 +1809,7 @@ export function AnnotateTab() {
     }
 
     // Not currently drawing: clicking on any part of a polygon selects the whole annotation
-    const hit = polygonAt(canvas.polygons, [ix, iy]);
+    const hit = polygonAt(hittablePolygons, [ix, iy]);
     if (hit !== null) {
       setFocus({ kind: "polygon", index: hit });
       return;
@@ -1793,7 +1865,7 @@ export function AnnotateTab() {
     // Point mode: right-click deletes the point under the cursor (a box's right-click delete,
     // scoped to one coordinate). Nothing under the cursor just clears the selection.
     if (mode === "point") {
-      const hit = findHitPoint([ix, iy], canvas.points, POINT_HIT_CANVAS / view.scale);
+      const hit = pointAt(ix, iy);
       if (hit !== null) remove("points", hit);
       else setFocus(null);
       return;
@@ -1848,6 +1920,7 @@ export function AnnotateTab() {
     if (mode === "box") {
       for (let i = 0; i < canvas.boxes.length; i++) {
         const b = canvas.boxes[i];
+        if (layers.hiddenSubjects.includes(b.subject)) continue;
         if (ix >= b.x1 && ix <= b.x2 && iy >= b.y1 && iy <= b.y2) {
           remove("boxes", i);
           return;
@@ -1856,7 +1929,7 @@ export function AnnotateTab() {
     }
     // Non-selected polygon right-click delete (polygon mode)
     if (mode === "polygon") {
-      const hit = polygonAt(canvas.polygons, [ix, iy]);
+      const hit = polygonAt(hittablePolygons, [ix, iy]);
       if (hit !== null) remove("polygons", hit);
     }
   };
@@ -1881,16 +1954,13 @@ export function AnnotateTab() {
             proposing={proposing}
             onPhrase={(phrase) => void findByPhrase(phrase)}
             onPropose={proposeHeld}
-            view={shown}
-            onView={setShown}
-            predictionsAvailable={!!bucket}
           />
         </InCommandRow>
+        <InLayersPane>
+          <LayersPanel focused={null} source={null} />
+        </InLayersPane>
         <div className="relative flex-1 flex items-center justify-center bg-tcip-canvas px-4">
           <p className="text-tcip-muted">No image. Choose a date with images.</p>
-          <div className="pointer-events-none absolute top-3 bottom-3 left-3 z-10 flex flex-col items-start">
-            <SubjectsPane focused={null} />
-          </div>
         </div>
       </div>
     );
@@ -1898,7 +1968,6 @@ export function AnnotateTab() {
 
   const imageUrl = imgPath ? api.images.url(imgPath, displayPixels, composite) : null;
 
-  const renderLabels = annotateUi.visible;
   const hoveredIdx = annotateUi.hoveredPolygonIdx;
   const draggingIdx = annotateUi.draggingVertex?.[0];
   const boxDraftScene = drawing ? boxDraft(drawing, subjectColor) : null;
@@ -1921,12 +1990,16 @@ export function AnnotateTab() {
           proposing={proposing}
           onPhrase={(phrase) => void findByPhrase(phrase)}
           onPropose={proposeHeld}
-          view={shown}
-          onView={setShown}
-          predictionsAvailable={!!bucket}
         />
+      </InCommandRow>
+      <InReviewRow>
         <ReviewStrip
+          sources={sources}
+          source={bucket}
+          onSource={(next) => void chooseSource(next)}
           reviewing={reviewing}
+          scored={scored}
+          sourceEmpty={bucket !== null && servedNow !== null && !sourceHere}
           operatingPoint={operatingPoint}
           filters={filters}
           onFilters={setFilters}
@@ -1957,7 +2030,17 @@ export function AnnotateTab() {
           onEdit={() => void edit()}
           onReject={() => void decide("reject")}
         />
-      </InCommandRow>
+      </InReviewRow>
+      <InLayersPane>
+        <LayersPanel
+          focused={focused}
+          source={
+            sourceName === null
+              ? null
+              : { name: sourceName, count: sourceAnswer?.proposals.length ?? 0 }
+          }
+        />
+      </InLayersPane>
       <div className="flex-1 flex min-h-0">
         <div
           ref={canvasColumnRef}
@@ -2051,7 +2134,7 @@ export function AnnotateTab() {
               focused={focused}
               hoveredIdx={hoveredIdx}
               draggingIdx={draggingIdx}
-              renderLabels={renderLabels}
+              hiddenSubjects={layers.hiddenSubjects}
               widths={widths}
               registry={registry}
               colorBy={colorBy}
@@ -2060,15 +2143,10 @@ export function AnnotateTab() {
           </CanvasStage>
 
           {/* Below the toolbar's menus, which drop over the canvas, and above the Legend pill:
-            the canvas's entries, then the Subjects pane, which scrolls inside what is left. DOM
-            order follows the reading order, top-left before the Legend at bottom-left. */}
+            the canvas's entries. DOM order follows the reading order, top-left before the Legend
+            at bottom-left. */}
           <div className="pointer-events-none absolute top-3 right-3 bottom-14 left-3 z-10 flex flex-col items-start gap-2">
             <div className="pointer-events-auto flex flex-col gap-1 self-stretch rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
-              <NotificationItem
-                placement="in place"
-                entryKey={refusedRegistryKey("new subject", dataset?.dataset_root ?? "")}
-                afterDismiss={() => document.getElementById(SUBJECT_CONTROL_ID)?.focus()}
-              />
               {CANVAS_SLOTS.map((slot) => (
                 <NotificationItem
                   key={slot}
@@ -2079,10 +2157,15 @@ export function AnnotateTab() {
                 />
               ))}
             </div>
-            <SubjectsPane focused={focused} />
           </div>
 
-          <AnnotateLegend reviewing={reviewing} />
+          <AnnotateLegend
+            registry={registry}
+            activeSubject={activeSubject}
+            colorBy={colorBy}
+            hiddenSubjects={layers.hiddenSubjects}
+            source={reviewing ? sourceName : null}
+          />
         </div>
       </div>
     </div>

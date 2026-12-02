@@ -1,9 +1,8 @@
 /**
  * Annotate-tab toolbar: the tool mode (Point, Box, Polygon) with the engine prompt; the Edit menu
- * (Snap, Stream, Cut, Undo, Redo), the View menu (Labels, Proposals, Predictions), Save and the
- * band picker for a multispectral image; then the image stepper with its filter by annotation
- * status or a review queue's rank order, whose select also opens the review queue's launch, the
- * Complete control and Help.
+ * (Snap, Stream, Cut, Undo, Redo), Save and the band picker for a multispectral image; then the
+ * image stepper with its filter by annotation status or a review queue's rank order, whose
+ * select also opens the review queue's launch, and the Complete control.
  */
 
 import { useState, type ReactNode } from "react";
@@ -17,7 +16,6 @@ import { unended } from "@/hooks/jobPoll";
 import { useImageNav } from "@/hooks/useImageNav";
 import { useReviewQueuePoll } from "@/hooks/useReviewQueue";
 import { FIT_MORE, useRowFit } from "@/hooks/useRowFit";
-import { ANNOTATE_KEYS } from "@/lib/annotateKeys";
 import { showsBandPicker, type BandChoice } from "@/lib/bandSelection";
 import {
   filteredIndices,
@@ -28,7 +26,7 @@ import {
 import { currentImage } from "@/lib/paths";
 import { useStore } from "@/store";
 import { labelsRefusal } from "@/store/slices/canvas";
-import { isFinished, type AnnotateView, type SubjectState } from "@/store/types";
+import { isFinished, type SubjectState } from "@/store/types";
 
 const MODE_ICONS = {
   point: (
@@ -84,9 +82,6 @@ export function AnnotateToolbar({
   proposing,
   onPhrase,
   onPropose,
-  view,
-  onView,
-  predictionsAvailable,
 }: {
   onSave: () => void;
   /** Abandon the save in flight, which the Save button offers while one is. */
@@ -103,11 +98,6 @@ export function AnnotateToolbar({
   proposing: boolean;
   onPhrase: (phrase: string) => void;
   onPropose: () => void;
-  // Which overlays the canvas shows beside the labels.
-  view: AnnotateView;
-  onView: (next: AnnotateView) => void;
-  // Whether a predictions bucket is selected, so the Predictions entry has something to show.
-  predictionsAvailable: boolean;
 }) {
   const dataset = useStore((s) => s.gui.dataset);
   const mode = useStore((s) => s.gui.mode);
@@ -116,7 +106,6 @@ export function AnnotateToolbar({
   const labelsReason = useStore(labelsRefusal);
   const annotateUi = useStore((s) => s.annotateUi);
   const setImageFilter = useStore((s) => s.setImageFilter);
-  const setVisible = useStore((s) => s.setVisible);
   const setSnap = useStore((s) => s.setSnap);
   const setStream = useStore((s) => s.setStream);
   const setCut = useStore((s) => s.setCut);
@@ -131,11 +120,8 @@ export function AnnotateToolbar({
   const finished = isFinished(subjectState);
   const polygonTools = mode === "polygon";
 
-  const setHelpOpen = useStore((s) => s.setHelpOpen);
-
   const bands = bandChoice.kind === "banded" && showsBandPicker(bandChoice) ? bandChoice : null;
   const fit = useRowFit([
-    { key: "help", fold: false },
     { key: "tools", fold: false },
     { key: "name", fold: false },
     {
@@ -146,11 +132,8 @@ export function AnnotateToolbar({
     ...(bands ? [{ key: "bands", fold: true }] : []),
     ...(dataset ? [{ key: "images", fold: true }] : []),
     { key: "edit", fold: true },
-    { key: "view", fold: true },
   ]);
   const editPressed = annotateUi.snap || annotateUi.stream || annotateUi.cut;
-  const viewPressed =
-    !annotateUi.visible || !view.proposals || (predictionsAvailable && !view.predictions);
 
   const editItems = (close: () => void) => (
     <>
@@ -191,29 +174,6 @@ export function AnnotateToolbar({
           close();
         }}
         title="Ctrl+Shift+Z"
-      />
-    </>
-  );
-
-  const viewItems = (
-    <>
-      <MenuItem
-        label="Labels"
-        pressed={annotateUi.visible}
-        onClick={() => setVisible(!annotateUi.visible)}
-      />
-      <MenuItem
-        label="Proposals"
-        pressed={view.proposals}
-        onClick={() => onView({ ...view, proposals: !view.proposals })}
-        title={`The proposals staged on this image (${ANNOTATE_KEYS.hideProposals.label})`}
-      />
-      <MenuItem
-        label="Predictions"
-        pressed={view.predictions}
-        onClick={() => onView({ ...view, predictions: !view.predictions })}
-        disabledReason={predictionsAvailable ? null : "Choose predictions on the project card"}
-        title={`The selected model's predictions (${ANNOTATE_KEYS.hideProposals.label})`}
       />
     </>
   );
@@ -268,12 +228,6 @@ export function AnnotateToolbar({
       shown: true,
       active: editPressed,
       render: (close: () => void) => <MenuSection label="Edit">{editItems(close)}</MenuSection>,
-    },
-    {
-      key: "view",
-      shown: true,
-      active: viewPressed,
-      render: () => <MenuSection label="View">{viewItems}</MenuSection>,
     },
     { key: "bands", shown: !!bandPicker, active: false, render: () => bandPicker },
     {
@@ -330,14 +284,6 @@ export function AnnotateToolbar({
           <div data-fit="edit" className="shrink-0">
             <MenuButton label="Edit" pressed={editPressed}>
               {editItems}
-            </MenuButton>
-          </div>
-        )}
-
-        {!fit.folded("view") && (
-          <div data-fit="view" className="shrink-0">
-            <MenuButton label="View" pressed={viewPressed}>
-              {() => viewItems}
             </MenuButton>
           </div>
         )}
@@ -400,17 +346,6 @@ export function AnnotateToolbar({
           />
           {subjectState === "negative" ? "Complete (none)" : "Complete"}
         </label>
-
-        <button
-          data-fit="help"
-          type="button"
-          className={`tcip-btn h-[30px] shrink-0 ${fit.shrunk("help") ? "w-[30px] px-0" : ""}`}
-          onClick={() => setHelpOpen(true)}
-          aria-label={fit.shrunk("help") ? "Help" : undefined}
-          title="Shortcuts and canvas gestures (?)"
-        >
-          {fit.shrunk("help") ? "?" : "Help"}
-        </button>
 
         {/* Mounted while hidden, so an open More stays open while the row measures a folded
             control's new form on the line. */}

@@ -31,7 +31,7 @@ export const ANNOTATE_KEYS = {
   hideProposals: {
     keys: "h",
     label: "h",
-    desc: "Hide or show the proposals and predictions; a mark made while hidden records it",
+    desc: "Hide or show the review source; a mark made while it is hidden records it",
   },
   complete: {
     keys: "c",
@@ -62,6 +62,6 @@ export const ANNOTATE_KEYS = {
   digit: {
     keys: "0123456789",
     label: "0–9",
-    desc: "On a subject that declares an attribute, set the selected shape's value of its first attribute by the number it carries in the Subjects pane and make it the value new boxes take (0 unsets); otherwise select the Nth registered subject (0 is the first)",
+    desc: "On a subject that declares an attribute, set the selected shape's value of its first attribute by the number it carries in the Layers pane and make it the value new boxes take (0 unsets); otherwise select the Nth registered subject (0 is the first)",
   },
 } as const;

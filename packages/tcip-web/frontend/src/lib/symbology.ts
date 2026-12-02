@@ -202,15 +202,17 @@ export const PROPOSAL_STYLE: LineStyle = "dotted";
 /** Screen-pixel reach of a placed point's mark, which is also its grab radius. */
 export const POINT_HIT_CANVAS = 11;
 
-const VERTEX_HANDLE_RADIUS = 4;
+/** The screen radius a vertex and a box handle are drawn from, the drawn size alone (a grab's reach
+ *  is the hit test's). Provisional, set by the owner's eye at the screen. */
+const VERTEX_HANDLE_RADIUS = 2;
 
 /** Every stroke, handle and label size at zoom scale `s`, resolved in screen pixels and then
  *  divided by the scale once, so a width grows mildly with zoom on screen and never with the
  *  image. */
 export function strokeWidths(s: number) {
   const scaleLineW = 1 / s;
-  const vertScreen = Math.max(3, Math.min(VERTEX_HANDLE_RADIUS * (1.6 - s * 0.2), 12));
-  const selScreen = Math.max(vertScreen + 1, Math.min(VERTEX_HANDLE_RADIUS * (2.2 - s * 0.2), 16));
+  const vertScreen = Math.max(1.5, Math.min(VERTEX_HANDLE_RADIUS * (1.6 - s * 0.2), 6));
+  const selScreen = Math.max(vertScreen + 0.5, Math.min(VERTEX_HANDLE_RADIUS * (2.2 - s * 0.2), 8));
   return {
     scaleLineW,
     boxStroke: Math.max(1, Math.min(2 + s * 0.5, 6)) * scaleLineW,
@@ -225,30 +227,57 @@ export function strokeWidths(s: number) {
   };
 }
 
-/** One legend row: a swatch drawn with the same color and line style the canvas uses. */
+/** One legend row: a swatch drawn with the same color and line style the canvas uses, beside the
+ *  name of what draws so. */
 export interface LegendRow {
   color: string;
   style: LineStyle;
-  /** The focus halo row draws the halo around a neutral swatch. */
-  halo?: boolean;
   text: string;
 }
 
-/** The legend's rows, from the constants above: the match types while proposals or predictions
- *  are drawn, then the line styles and the focus halo. Subject and value colors are the Subjects
- *  pane's to show. */
-export function legendRows(reviewing: boolean): LegendRow[] {
+/** The legend's rows, by the rules `annotationSymbol` and `outlineColor` draw with: the active
+ *  subject's values while the canvas colors by an attribute it declares, else, while no review
+ *  source is drawn, each shown subject; the match types the canvas draws while one is; then the
+ *  drawn source's name, dotted as its proposals are. */
+export function legendRows(args: {
+  registry: RegistrySubjects;
+  activeSubject: string | null;
+  colorBy: ColorBy;
+  hiddenSubjects: readonly string[];
+  /** The name of the review source drawn on the canvas, or null while none is. */
+  source: string | null;
+}): LegendRow[] {
+  const attribute =
+    args.colorBy === "attribute" && args.activeSubject
+      ? firstAttribute(args.registry, args.activeSubject)
+      : null;
+  const reviewing = args.source !== null;
+  const colors: LegendRow[] = attribute
+    ? attribute.values.map((value) => ({
+        color: valueColor(attribute.values, value),
+        style: "solid",
+        text: value,
+      }))
+    : reviewing
+      ? []
+      : Object.keys(args.registry)
+          .filter((subject) => !args.hiddenSubjects.includes(subject))
+          .map((subject) => ({ color: subjectColor(subject), style: "solid", text: subject }));
+  // Colored by an attribute, an annotation of a subject declaring one draws its value's color, so
+  // while every shown subject declares one only proposals draw a match.
+  const shown = Object.keys(args.registry).filter((s) => !args.hiddenSubjects.includes(s));
+  const drawnMatches =
+    args.colorBy === "attribute" && shown.every((s) => firstAttribute(args.registry, s))
+      ? MATCH_TYPES.filter((match) => match !== "annotation_only")
+      : MATCH_TYPES;
   const matches: LegendRow[] = reviewing
-    ? MATCH_TYPES.map((match) => ({
+    ? drawnMatches.map((match) => ({
         color: MATCH_COLORS[match],
         style: "solid",
         text: MATCH_WORDS[match],
       }))
     : [];
-  return [
-    ...matches,
-    { color: "currentColor", style: "solid", text: "Solid: confirmed" },
-    { color: "currentColor", style: "dotted", text: "Dotted: proposed" },
-    { color: "currentColor", style: "solid", halo: true, text: "Halo: selected" },
-  ];
+  const source: LegendRow[] =
+    args.source === null ? [] : [{ color: "currentColor", style: "dotted", text: args.source }];
+  return [...colors, ...matches, ...source];
 }

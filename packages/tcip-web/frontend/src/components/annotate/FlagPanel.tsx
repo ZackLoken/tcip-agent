@@ -38,7 +38,7 @@ export function FlagPanel({
       <div
         role="dialog"
         aria-label={`Flags on ${target}`}
-        className="absolute right-0 top-full z-30 mt-1 w-80 rounded-md border border-tcip-border-hover bg-tcip-panel p-3 text-[13px] shadow-lg"
+        className="absolute bottom-full left-0 z-30 mb-1 w-80 rounded-md border border-tcip-border-hover bg-tcip-panel p-3 text-[13px] shadow-lg"
       >
         <div className="mb-2 flex items-center justify-between">
           <h4 className="font-semibold text-tcip-fg">Flags on {target}</h4>

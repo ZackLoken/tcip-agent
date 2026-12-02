@@ -11,6 +11,10 @@ import { LABEL_ANSWERS, servedFlag, servedProposal } from "@/test/labels";
 afterEach(cleanup);
 
 const BUCKET = ANNOTATE_ANSWERS.buckets.review;
+const SOURCES = [
+  { bucket: BUCKET, name: "sam, Jan 1, 12:00 AM" },
+  { bucket: ANNOTATE_ANSWERS.buckets.single, name: "detector, Jan 1, 12:00 AM" },
+];
 
 const focusedProposal: ReviewItem = {
   kind: "proposal",
@@ -43,6 +47,7 @@ const openFlag: ServedFlag = servedFlag({
 
 function renderStrip(over: Partial<Parameters<typeof ReviewStrip>[0]> = {}) {
   const handlers = {
+    onSource: vi.fn(),
     onFilters: vi.fn(),
     onScope: vi.fn(),
     onStep: vi.fn(),
@@ -57,7 +62,11 @@ function renderStrip(over: Partial<Parameters<typeof ReviewStrip>[0]> = {}) {
   };
   render(
     <ReviewStrip
+      sources={SOURCES}
+      source={BUCKET}
       reviewing
+      scored
+      sourceEmpty={false}
       operatingPoint={RESULTS_ANSWERS.admitted_operating_point}
       filters={{ confidence: 0.42, match: "all" }}
       scope="all"
@@ -147,23 +156,67 @@ describe("ReviewStrip", () => {
     );
   });
 
-  it("accept and reject are each enabled by their own target", () => {
+  it("accept and reject are each enabled by their own target, a disabled one saying why", () => {
     renderStrip({ canAccept: true, canReject: false });
-    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: "Reject" })).toHaveAccessibleDescription(
+      "Nothing on this image waits to be rejected",
+    );
     cleanup();
-    renderStrip({ canAccept: false, canReject: true });
-    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+    const h = renderStrip({ canAccept: false, canReject: true });
+    const accept = screen.getByRole("button", { name: "Accept" });
+    expect(accept).toHaveAttribute("aria-disabled", "true");
+    expect(accept).toHaveAccessibleDescription("Nothing on this image waits to be accepted");
+    fireEvent.click(accept);
+    expect(h.onAccept).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reject" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("offers Edit for a focused proposal only", () => {
     renderStrip({ focused: focusedBox });
-    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveAccessibleDescription(
+      "Select a proposal to edit it",
+    );
   });
 
-  it("with nothing served the filters are absent and the stepper still works", () => {
+  it("decides in the order Flag, Accept all, Accept, Edit and Reject while a source is drawn", () => {
+    renderStrip({ acceptAllCount: 2 });
+    const decide = screen.getByRole("group", { name: "Decide" });
+    expect(Array.from(decide.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "Flag",
+      "Accept all (2)",
+      "Accept",
+      "Edit",
+      "Reject",
+    ]);
+  });
+
+  it("chooses the review source by its name, or none", () => {
+    const h = renderStrip();
+    const source = screen.getByRole("combobox", { name: "Review source" });
+    expect(source).toHaveValue(BUCKET);
+    expect(Array.from(source.querySelectorAll("option"), (o) => o.textContent)).toEqual([
+      "None",
+      ...SOURCES.map((s) => s.name),
+    ]);
+    fireEvent.change(source, { target: { value: SOURCES[1].bucket } });
+    expect(h.onSource).toHaveBeenLastCalledWith(SOURCES[1].bucket);
+    fireEvent.change(source, { target: { value: "" } });
+    expect(h.onSource).toHaveBeenLastCalledWith(null);
+  });
+
+  it("says the source holds nothing on this image, and offers no confidence for proposals without scores", () => {
+    renderStrip({ sourceEmpty: true, reviewing: false });
+    expect(screen.getByText("Nothing on this image")).toBeInTheDocument();
+    cleanup();
+    renderStrip({ scored: false });
+    expect(screen.queryByRole("spinbutton", { name: "Confidence floor" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Show" })).toBeInTheDocument();
+  });
+
+  it("with nothing served the filters, Accept all and Edit are absent and the stepper still works", () => {
     const h = renderStrip({
+      source: null,
       reviewing: false,
       operatingPoint: null,
       canAccept: false,
@@ -171,7 +224,9 @@ describe("ReviewStrip", () => {
     });
     expect(screen.queryByRole("spinbutton", { name: "Confidence floor" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Show" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Accept all/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Accept" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Next item" }));
     expect(h.onStep).toHaveBeenCalledWith(1);
   });

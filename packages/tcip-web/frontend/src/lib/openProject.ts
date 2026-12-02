@@ -132,18 +132,19 @@ export const subjectsForDate = (tree: TreeContents, d: string | null): string[] 
 export const bucketsForDate = (tree: TreeContents, d: string | null): string[] =>
   (d !== null && tree.buckets_by_date[d]) || [];
 
-/** The subject and bucket to open ``tree`` on at date ``d``: ``kept`` when that date labels it,
- *  else the date's first subject (null ``kept`` keeps none), and the date's first bucket, since a
- *  bucket is published under one date; each null when the date offers none. */
+/** The subject and bucket to open ``tree`` on at date ``d``: ``kept.subject`` when that date
+ *  labels it, else the date's first subject, null when the date labels none; and ``kept.bucket``
+ *  when that date lists it, else none, so no review source is drawn that the person did not
+ *  choose. */
 export function choiceForDate(
   tree: TreeContents,
   d: string | null,
-  kept: string | null,
+  kept: { subject: string | null; bucket: string | null },
 ): { subject: string | null; bucket: string | null } {
   const subjects = subjectsForDate(tree, d);
   return {
-    subject: subjects.find((s) => s === kept) ?? subjects[0] ?? null,
-    bucket: bucketsForDate(tree, d)[0] ?? null,
+    subject: subjects.find((s) => s === kept.subject) ?? subjects[0] ?? null,
+    bucket: bucketsForDate(tree, d).find((b) => b === kept.bucket) ?? null,
   };
 }
 
@@ -159,6 +160,6 @@ export function openWithDefaults(p: ReadProject): Promise<void> {
   // otherwise land the human on a blank canvas with no date selector to recover.
   const { tree } = p;
   const date = newestLabeledDate(tree) ?? defaultDate(tree.captures);
-  const { subject, bucket } = choiceForDate(tree, date, null);
+  const { subject, bucket } = choiceForDate(tree, date, { subject: null, bucket: null });
   return startOpen(p, date, subject, bucket);
 }

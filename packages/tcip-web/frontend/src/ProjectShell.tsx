@@ -9,10 +9,10 @@ import {
 } from "@/api/types.generated";
 import { stateSocket } from "@/api/ws";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { HelpOverlay } from "@/components/HelpOverlay";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { tabButtonId, tabPanelId } from "@/components/TopBar";
 import { useActiveTabSync } from "@/hooks/useActiveTabSync";
+import { useHelpKey } from "@/hooks/useHelpKey";
 import { useJobListings } from "@/hooks/useJobListings";
 import { applyAnnotateFocus } from "@/lib/annotateFocus";
 import { takeBanner } from "@/lib/banners";
@@ -79,6 +79,7 @@ function TabFallback() {
  */
 export function ProjectShell() {
   const activeTab = useStore((s) => s.gui.active_tab);
+  useHelpKey();
   // A capture is selected: the canvas tabs this gates need one, so an open project with no
   // dated images still shows the picker here.
   const datasetReady = useStore((s) => s.gui.dataset !== null);
@@ -236,7 +237,6 @@ export function ProjectShell() {
           <Suspense fallback={<TabFallback />}>{tabPanels[activeTab]}</Suspense>
         </ErrorBoundary>
       </div>
-      <HelpOverlay activeTab={activeTab} />
     </div>
   );
 }
