@@ -215,6 +215,8 @@ them.
     everything a person can, except where the operating contract requires a person.
   - The application states its own state on the screen. The agent speaks when it is asked
     something, and is never asked to greet anyone or introduce itself.
+  - The owner: "nothing should be shown for a project type that it's not relevant to or a mode
+    it's not relevant to or a task that it's not relevant to."
 
 ## The window's layout
 
@@ -232,19 +234,20 @@ its colors and fonts the tokens in `frontend/src/index.css` and its logos in
   too. A contextual group shows while its object or mode is active (a selected box, a staged set, a
   running job, an editing mode) and leaves with it. A command that cannot run now is shown disabled,
   and its reason is reachable from the keyboard as well as on hover.
-- A supporting pane can be closed and reopened from a command, minimized to a strip on its edge
-  from which it opens beside the work area, tabbed with another pane, and docked or floated. The
-  arrangement a person makes is kept in their browser, one command restores the default, and a
-  restored arrangement never leaves a pane off the screen. Hiding a pane, resetting the arrangement
-  and discarding work are three actions, and none performs another: hiding or moving the agent's
-  terminal never ends its session, and moving or resizing a pane keeps the canvas's edits,
-  selection and view. Every pane operation is reachable without dragging. A pane that docks does so
-  through `flexlayout-react`, themed with the app's tokens, and the app's own code over it only
-  saves and restores its model and offers the reopen and reset commands.
+- The owner: "all panes are dockable on the right of the screen". Each supporting pane (Layers,
+  the agent's terminal, notifications and help) is opened and closed from its button in the top
+  bar, and the open ones are rows of one column at the right of the work area, several at once,
+  whose heights drag as the column's width does. Help is one of those panes, never a pop-up. The
+  arrangement a person makes is kept in their browser, and a restored arrangement never leaves a
+  pane off the screen. Closing a pane and discarding work are two actions, and neither performs
+  the other: closing the agent's terminal never ends its session, and resizing a pane keeps the
+  canvas's edits, selection and view. Every pane operation is reachable without dragging. The dock
+  is `flexlayout-react`, themed with the app's tokens, and the app's own code over it only saves
+  and restores its model and opens and closes its panes.
 - When the window is small or zoomed, every control, the notifications area and each way back to
-  a closed or minimized pane stay reachable.
+  a closed pane stay reachable.
 - Explanation a person needs to fill a control stays where "What a person meets at the screen"
-  puts it. Other explanation sits behind a tooltip or the help overlay rather than docked on screen
+  puts it. Other explanation sits behind a tooltip or in the Help pane rather than docked on screen
   as prose.
 - One notifications area, opened from the top bar's button, keeps the history of what the
   application tells a person about its state or an error: a failed request, a background job's
