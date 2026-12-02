@@ -473,6 +473,11 @@ export function AnnotateTab() {
     [reviewing, sourceAnswer, bucket],
   );
   const operatingPoint = reviewing ? (sourceAnswer?.operating_point ?? null) : null;
+  // A completion mark records whether any proposal served for the image was left undrawn.
+  const proposalsUndrawn =
+    servedNow?.answers.some(
+      (a) => a.answer.proposals.length > 0 && !(reviewing && a.bucket === bucket),
+    ) ?? false;
   const scored = proposals.some((p) => p.score !== null);
 
   // ── The review path: items, filters, order and focus ───────────────────────
@@ -670,7 +675,7 @@ export function AnnotateTab() {
       gestures: {
         complete: { [subject]: next },
         rect: null,
-        proposals_hidden: !layers.source,
+        proposals_hidden: proposalsUndrawn,
       },
     });
     if (before !== "negative" && stateOf() === "negative") {

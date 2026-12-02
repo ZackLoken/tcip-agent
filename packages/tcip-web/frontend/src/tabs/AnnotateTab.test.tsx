@@ -3255,6 +3255,22 @@ describe("AnnotateTab completion marks", () => {
 
     expect(saveSpy.mock.calls[0][0].gestures.proposals_hidden).toBe(true);
   });
+
+  it("records on the mark that proposals were hidden while a staged set is served and none drawn", async () => {
+    vi.spyOn(api.annotate, "stagings").mockResolvedValue(ANNOTATE_ANSWERS.stagings);
+    const proposalsSpy = vi
+      .spyOn(api.annotate, "proposals")
+      .mockResolvedValue(ANNOTATE_ANSWERS.staged_proposals);
+    await mountTab();
+    await waitFor(() => expect(proposalsSpy).toHaveBeenCalled());
+    await flush();
+    expect(useStore.getState().gui.dataset?.bucket).toBeNull();
+
+    fireEvent.click(screen.getByText("toolbar-complete"));
+    await flush();
+
+    expect(saveSpy.mock.calls[0][0].gestures.proposals_hidden).toBe(true);
+  });
 });
 
 describe("AnnotateTab proposals", () => {
