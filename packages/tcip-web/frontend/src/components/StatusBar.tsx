@@ -45,7 +45,9 @@ function zoomedView(zoom: Zoom, view: ViewState, host: HostSize, imgW: number, i
 }
 
 /** The status line's zoom readout, which opens the menu of fits and scales that set the canvas's
- *  view; each entry is disabled while no image is measured on the canvas. */
+ *  view: Fit, then whichever of Fit width and Fit height sets another scale than Fit on this image
+ *  in this canvas (the other sets Fit's own), then the scales; each entry is disabled while no
+ *  image is measured on the canvas. */
 function ZoomControl() {
   const view = useStore((s) => s.gui.view);
   const setView = useStore((s) => s.setView);
@@ -53,10 +55,16 @@ function ZoomControl() {
   const imgW = useStore((s) => imageSize(s.canvas).width);
   const imgH = useStore((s) => imageSize(s.canvas).height);
   const ready = host !== null && imgW > 0 && imgH > 0;
+  const fitScale = ready ? fitView(host, imgW, imgH).scale : null;
+  const axisFits: { zoom: Zoom; label: string; scale: number }[] = ready
+    ? [
+        { zoom: "fit width", label: "Fit width", scale: host.w / imgW },
+        { zoom: "fit height", label: "Fit height", scale: host.h / imgH },
+      ]
+    : [];
   const entries: { zoom: Zoom; label: string }[] = [
     { zoom: "fit", label: "Fit" },
-    { zoom: "fit width", label: "Fit width" },
-    { zoom: "fit height", label: "Fit height" },
+    ...axisFits.filter(({ scale }) => scale !== fitScale),
     ...ZOOM_SCALES.map((scale) => ({ zoom: scale, label: `${scale * 100}%` })),
   ];
   return (

@@ -237,8 +237,6 @@ describe("StatusBar zoom control", () => {
     const items = screen.getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Fit",
-      "Fit width",
-      "Fit height",
       "25%",
       "50%",
       "100%",
@@ -252,5 +250,38 @@ describe("StatusBar zoom control", () => {
     }
     fireEvent.click(screen.getByRole("menuitem", { name: "Fit" }));
     expect(useStore.getState().gui.view).toBe(before);
+  });
+
+  /** Open the zoom menu over the produced one-box document drawn in a canvas `w` by `h` pixels,
+   *  and answer the entries the menu offers. */
+  function zoomEntriesIn(w: number, h: number) {
+    useStore.getState().setActiveTab("annotate");
+    useStore.setState((s) => ({ gui: { ...s.gui, dataset: SELECTED_CAPTURE } }));
+    loadIn(IN_VIEW);
+    useStore.getState().setCanvasHost({ w, h });
+    render(<StatusBar />);
+    fireEvent.click(screen.getByRole("button", { name: /^Zoom: / }));
+    return screen.getAllByRole("menuitem").map((item) => item.textContent);
+  }
+
+  it.each([
+    ["wider", 2, 1, "Fit width"],
+    ["taller", 1, 2, "Fit height"],
+  ])(
+    "offers Fit and, in a canvas %s than the image, only the axis fit that sets another scale",
+    (_shape, wide, tall, other) => {
+      const { img_width: imgW, img_height: imgH } = ONE_BOX;
+      const entries = zoomEntriesIn(imgW * wide, imgH * tall);
+      expect(entries.filter((e) => e?.startsWith("Fit"))).toEqual(["Fit", other]);
+
+      fireEvent.click(screen.getByRole("menuitem", { name: other }));
+      expect(useStore.getState().gui.view.scale).toBe(2);
+    },
+  );
+
+  it("offers Fit alone in a canvas of the image's own shape", () => {
+    const { img_width: imgW, img_height: imgH } = ONE_BOX;
+    const entries = zoomEntriesIn(imgW, imgH);
+    expect(entries.filter((e) => e?.startsWith("Fit"))).toEqual(["Fit"]);
   });
 });
