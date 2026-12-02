@@ -36,9 +36,9 @@ torchvision's `IntermediateLayerGetter` returns the layers its `return_layers` n
 wrapped module freezes N over `num_stages` of its children. While a stage freezes layers that
 way, those layers' weights and the running statistics of their normalization layers (batch norm
 and instance norm that track them) do not change, until a later stage of a shallower depth
-releases them, `freeze_to: 0` releasing all; dropout and drop-path inside them, and any
-constant buffer, keep the mode training gives them. A model that freezes by its own means owes
-the same.
+releases them, `freeze_to: 0` releasing all; dropout and drop-path inside them keep the mode
+training gives them, and a module that owns only constant buffers is not held. A model that
+freezes by its own means owes the same.
 Learning rate is not per-stage: the top-level `optimizer` block's
 `backbone_lr`/`head_lr` are stated for the first stage's target effective batch (a per-stage `lr`
 key is refused by name). The model's own `get_param_groups(backbone_lr, head_lr)` places them

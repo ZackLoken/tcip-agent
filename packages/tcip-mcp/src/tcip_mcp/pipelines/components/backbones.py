@@ -188,11 +188,13 @@ def _modules_through_returned_stage(
     at = sorted(
         _position_of(n, position) for n in _returned_stage_names(model)
     )
-    target = modules[at[stage - 1]][1]
-    return [
-        m
-        for _, m in modules[: at[stage - 1] + sum(1 for _ in target.modules())]
-    ]
+    target = modules[at[stage - 1]][0]
+    end = max(
+        i
+        for i, (name, _) in enumerate(modules)
+        if name == target or name.startswith(f"{target}.")
+    )
+    return [m for _, m in modules[: end + 1]]
 
 
 def _sequential_fraction_modules(
