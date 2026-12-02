@@ -265,15 +265,15 @@ def test_ingest_leaves_a_photo_without_an_exif_date_undated_and_unreported(
     assert _unreadable(manifest) == []
 
 
-@pytest.mark.parametrize("name", ["broken.jpg", "broken.tif"])
-def test_ingest_still_ingests_a_file_whose_capture_date_cannot_be_read(
-    project: Path, tmp_path: Path, name: str
+def test_ingest_still_ingests_a_tiff_whose_capture_date_cannot_be_read(
+    project: Path, tmp_path: Path
 ) -> None:
-    """Ingest copies a file whose capture date cannot be read, and names it.
+    """Ingest copies a TIFF whose capture date cannot be read, and names it.
 
-    A file holding no image is copied and counted with no error, buckets undated, and is named
-    in the unreadable-date report.
+    A ``.tif`` holding no image is copied and counted with no error, buckets undated, and is
+    named in the unreadable-date report.
     """
+    name = "broken.tif"
     src = tmp_path / "raw"
     src.mkdir(parents=True)
     (src / name).write_bytes(b"this is not an image at all")
@@ -286,6 +286,25 @@ def test_ingest_still_ingests_a_file_whose_capture_date_cannot_be_read(
 
     assert _entries(manifest) == {name: (UNDATED_BUCKET, "unreadable")}
     assert len(_unreadable(manifest)) == 1
+
+
+def test_ingest_refuses_a_photograph_holding_no_image(
+    project: Path, tmp_path: Path
+) -> None:
+    """A ``.jpg`` holding no image is refused by name and copied nowhere.
+
+    The call copies nothing, so it answers an error naming the photograph and writes no images
+    tree.
+    """
+    src = tmp_path / "raw"
+    src.mkdir(parents=True)
+    broken = src / "broken.jpg"
+    broken.write_bytes(b"this is not an image at all")
+
+    refusal = _refusal(project, src)
+
+    assert f"The photograph at {broken} could not be read" in refusal
+    assert not image_root(project).exists()
 
 
 def test_ingest_reports_an_exif_date_it_cannot_read_as_a_date(

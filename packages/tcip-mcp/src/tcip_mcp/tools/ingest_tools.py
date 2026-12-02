@@ -102,9 +102,11 @@ class IngestedFile(BaseModel):
 class IngestManifest(BaseModel):
     """What one ingestion did.
 
-    It holds the project's image root, how many sources were found, copied and moved, each
-    ingested file, each exact re-ingest skipped, each source whose copy failed, and the band
-    groups found over the touched buckets.
+    It holds the project's image root, how many files of an extension the platform reads were
+    found, how many were copied and moved, each ingested file, each exact re-ingest skipped, each
+    file refused and why (a photograph that will not read, a file of an extension the platform
+    does not read), each source whose copy failed, and the band groups found over the touched
+    buckets.
     """
 
     image_root: str
@@ -113,6 +115,7 @@ class IngestManifest(BaseModel):
     moved: int
     files: list[IngestedFile]
     skipped_collisions: list[dict[str, str]]
+    refused: list[dict[str, str]]
     errors: list[dict[str, str]]
     band_groups: dict[str, list]
 
@@ -129,9 +132,8 @@ def _photographic_capture_date(path: Path) -> CaptureDate:
 
     try:
         with Image.open(path) as im:
-            exif = im.getexif()
             try:
-                raw = exif_capture_time(exif)
+                raw = exif_capture_time(im.getexif())
             except Exception as exc:
                 return Unreadable(
                     message=f"EXIF block could not be read: {exc}"
@@ -208,19 +210,41 @@ def _capture_iso_date(path: Path, date_item: str | None) -> CaptureDate:
     return Unstated()
 
 
-def _iter_source_images(source: str, recursive: bool) -> Iterator[Path]:
-    """Yield image files under ``source``: a directory or a glob pattern."""
+def _iter_source_files(source: str, recursive: bool) -> Iterator[Path]:
+    """Yield every file under ``source``: a directory or a glob pattern."""
     src = Path(source)
-    if src.is_dir():
-        it = src.rglob("*") if recursive else src.iterdir()
-        for p in sorted(it):
-            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
-                yield p
-    else:
-        for s in sorted(glob(source, recursive=recursive)):
-            p = Path(s)
-            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
-                yield p
+    found = (
+        (src.rglob("*") if recursive else src.iterdir())
+        if src.is_dir()
+        else map(Path, glob(source, recursive=recursive))
+    )
+    for p in sorted(found):
+        if p.is_file():
+            yield p
+
+
+def _unsupported(path: Path) -> dict[str, str]:
+    """Return the refusal of a file whose extension is not one the platform reads."""
+    return {
+        "source": str(path),
+        "reason": f"its extension {path.suffix.lower()!r} is not one the platform reads "
+        f"({', '.join(sorted(IMAGE_EXTS))})",
+    }
+
+
+def _nothing_ingested(
+    source: str, refused: list[dict[str, str]], errors: list[dict[str, str]]
+) -> str:
+    """Return the error of an ingest that placed nothing, naming every refusal and failure."""
+    named = [f"{r['source']}: {r['reason']}" for r in refused] + [
+        f"{e['source']} could not be copied: {e['error']}" for e in errors
+    ]
+    counted = f"{len(refused)} file{'' if len(refused) == 1 else 's'} refused"
+    if errors:
+        counted += f" and {len(errors)} that could not be copied"
+    return f"Nothing under {source!r} was ingested, {counted}: " + " | ".join(
+        named
+    )
 
 
 def _collision_refusal(
@@ -306,6 +330,15 @@ def ingest_images(
     or moved, when a band-group manifest among the sources will not read. Does not annotate,
     split, choose a task, or write ``subjects.json``.
 
+    Each photograph (any file the platform decodes through Pillow, not a TIFF, an array container
+    or a band group's manifest or member) is read once and decoded before it is copied, and the
+    bytes decoded are the bytes copied; one that will not read is copied nowhere and named in
+    ``refused`` with its reason, before an exact re-ingest could skip it. A file whose extension
+    the platform does not read is named there too and takes no part in the date read or the
+    stem-collision check. When nothing is copied, moved or skipped, the call answers an error
+    naming every refusal and every failed copy, and leaves no audit line; a source holding no
+    file at all answers that no images were found.
+
     Each file's bucket is the capture date it states (a photo's EXIF ``DateTimeOriginal``, a
     raster's own date metadata), read from its header only. The capture date never gates
     ingestion: a file that states none, or whose date cannot be read, is copied like any other and
@@ -331,22 +364,32 @@ def ingest_images(
     metadata item that stated it (``TIFFTAG_DATETIME``, ``EXIF_DateTimeOriginal`` or
     ``raster_date_item``) as its ``source``, ``unstated`` for a file that states none, and
     ``unreadable`` with the ``message`` its container could not be read that far; the last two land
-    in ``undated/``. ``skipped_collisions`` names only an exact re-ingest, each ``{stem, source,
-    existing, bucket}``; ``errors`` each ``{source, error}``; ``band_groups`` is ``{formed,
+    in ``undated/``. ``found`` counts the files of an extension the platform reads.
+    ``skipped_collisions`` names only an exact re-ingest, each ``{stem, source, existing,
+    bucket}``; ``refused`` each ``{source, reason}``; ``errors`` each ``{source, error}``, a file
+    that could not be read or copied (missing, held, denied); ``band_groups`` is ``{formed,
     refused, manifests}`` over the touched buckets.
 
     """
-    source = str(located(source, project))
-    sources = list(_iter_source_images(source, recursive))
-    if not sources:
-        return {"error": f"No images found under {source!r}"}
+    from tcip_mcp.pipelines.image_utils import UnreadablePhotographError
+    from tcip_mcp.pipelines.raster_source import SourceHeader
 
+    source = str(located(source, project))
+    listed = list(_iter_source_files(source, recursive))
+    if not listed:
+        return {"error": f"No images found under {source!r}"}
+    sources = [p for p in listed if p.suffix.lower() in IMAGE_EXTS]
+    refused = [_unsupported(p) for p in listed if p not in sources]
+
+    members: set[Path] = set()
     for manifest in sources:
         if manifest.suffix.lower() == MANIFEST_EXT:
-            read_manifest_or_refuse(
-                manifest,
-                "so nothing was copied or moved: "
-                "repair the manifest and ingest again.",
+            members.update(
+                read_manifest_or_refuse(
+                    manifest,
+                    "so nothing was copied or moved: "
+                    "repair the manifest and ingest again.",
+                ).bands.values()
             )
 
     captured = {
@@ -370,6 +413,21 @@ def ingest_images(
 
     for src_path, bucket in resolved_sources:
         date = captured[src_path]
+        header = SourceHeader(src_path)
+        # A bad file (locked, vanished, unreadable) must not abort the batch. A photograph's
+        # bytes are read once: the bytes decoded are the bytes copied.
+        data: bytes | None = None
+        if header.kind == "photo" and src_path not in members:
+            try:
+                data = src_path.read_bytes()
+                with header.decode_photograph(data):
+                    pass
+            except UnreadablePhotographError as exc:
+                refused.append({"source": str(src_path), "reason": str(exc)})
+                continue
+            except OSError as exc:
+                errors.append({"source": str(src_path), "error": str(exc)})
+                continue
         dest = dataset_layout.image_path(
             project, bucket, src_path.stem, src_path.suffix
         )
@@ -386,10 +444,11 @@ def ingest_images(
             )
             continue
 
-        # A bad file (locked, vanished, unreadable) must not abort the batch; the blob becomes
-        # the image only once whole, so a crash mid-copy can't leave a torn image.
+        # The blob becomes the image only once whole, so a crash mid-copy can't leave a torn one.
         try:
-            tcip_store.put_blob(dest, src_path.read_bytes())
+            tcip_store.put_blob(
+                dest, src_path.read_bytes() if data is None else data
+            )
         except OSError as exc:
             errors.append({"source": str(src_path), "error": str(exc)})
             continue
@@ -413,6 +472,8 @@ def ingest_images(
             IngestedFile(source=str(src_path), dest=str(dest), date=date)
         )
 
+    if not files and not skipped_collisions:
+        return {"error": _nothing_ingested(source, refused, errors)}
     band_groups_result: dict = {"formed": [], "refused": [], "manifests": []}
     for bucket in sorted(touched_buckets):
         bucket_dir = dataset_layout.image_dir(project, bucket)
@@ -430,6 +491,7 @@ def ingest_images(
         moved=moved,
         files=files,
         skipped_collisions=skipped_collisions,
+        refused=refused,
         errors=errors,
         band_groups=band_groups_result,
     )
