@@ -45,7 +45,6 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import tomllib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -153,16 +152,18 @@ DEFAULT_TIMEOUT_S = 1800
 
 PARITY: dict[str, dict[str, str | None]] = {
     "claude": {"model": "opus", "effort": "high"},
-    "codex": {"model": None, "effort": "medium"},
-    "antigravity": {"model": "gemini-4-argon-high", "effort": None},
+    "codex": {"model": "gpt-6.2-astra", "effort": "medium"},
+    "antigravity": {"model": "gemini-4-neon-xhigh", "effort": None},
 }
-"""The default model and reasoning effort per family, used where the command line names none."""
+"""The default model and reasoning effort per family, used where the command line names none.
 
-CODEX_CONFIG = pathlib.Path.home() / ".codex" / "config.toml"
+The Codex id is one ``codex debug models`` lists and the Antigravity id one ``agy models`` lists."""
+
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-ANTIGRAVITY_ID_EFFORTS = ("low", "medium", "high")
+ANTIGRAVITY_ID_EFFORTS = ("low", "medium", "high", "xhigh")
+"""The effort suffixes ``agy models`` lists on its model ids."""
 
 
 def model_id_effort(model: str | None) -> tuple[str, str | None]:
@@ -205,25 +206,6 @@ def effective_effort(
     return effort
 
 
-def resolve_codex_model(requested: str | None) -> tuple[str, str]:
-    """Return the codex model name to pass explicitly and where it came from.
-
-    An explicit request wins. Otherwise the `model` key of ~/.codex/config.toml is read. No
-    resolvable name raises ``SystemExit``.
-    """
-    if requested:
-        return requested, "flag"
-    if CODEX_CONFIG.exists():
-        with open(CODEX_CONFIG, "rb") as fh:
-            model = tomllib.load(fh).get("model")
-        if model:
-            return str(model), str(CODEX_CONFIG)
-    raise SystemExit(
-        "codex model is unnamed: pass --model or set `model` in ~/.codex/config.toml; a run "
-        "on the harness's built-in default would not record which model answered"
-    )
-
-
 @dataclasses.dataclass(frozen=True)
 class Launch:
     """What one family's run launches with: the family, its model and source, and its effort."""
@@ -240,14 +222,12 @@ def resolve_launch(
 ) -> Launch:
     """Return what ``family`` launches with from the flags ``model`` and ``effort``.
 
-    A flag left unset takes :data:`PARITY`'s value; codex's model then comes from its config
-    (:func:`resolve_codex_model`) and the effort is :func:`effective_effort`'s, so each refusal
-    those raise fires here.
+    A flag left unset takes :data:`PARITY`'s value, and the model's source is recorded as
+    ``flag`` or ``parity table``. The effort is :func:`effective_effort`'s, so each refusal it
+    raises fires here.
     """
     resolved_model = model or PARITY[family]["model"]
     model_source = "flag" if model else "parity table"
-    if family == "codex":
-        resolved_model, model_source = resolve_codex_model(resolved_model)
     return Launch(
         family,
         model,

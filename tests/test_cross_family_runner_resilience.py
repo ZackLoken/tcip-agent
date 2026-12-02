@@ -49,21 +49,24 @@ def test_an_antigravity_launch_passes_no_effort_flag_and_records_the_ids_own(
             tmp_path / "out",
             5,
             cross_family_ask.resolve_launch(
-                "antigravity", "gemini-4-argon-low", effort
+                "antigravity", "gemini-4-neon-low", effort
             ),
         )
 
         run_dir = tmp_path / "out" / question_id / "as-shipped" / "antigravity"
         argv = (run_dir / "argv.txt").read_text(encoding="utf-8").splitlines()
         assert "--effort" not in argv
-        assert argv[argv.index("--model") + 1] == "gemini-4-argon-low"
+        assert argv[argv.index("--model") + 1] == "gemini-4-neon-low"
         assert meta["effort_requested"] == "low"
 
 
-def test_a_run_naming_no_model_launches_antigravity_on_the_parity_argon_model(
+def test_a_run_naming_no_model_launches_antigravity_on_the_parity_neon_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run naming neither model nor effort launches Antigravity on the parity Argon model."""
+    """A run naming neither model nor effort launches Antigravity on the parity Neon model.
+
+    The effort its record holds is the one the id's suffix states.
+    """
     monkeypatch.setattr(
         cross_family_ask.subprocess, "run", _stub_run("an answer")
     )
@@ -83,21 +86,19 @@ def test_a_run_naming_no_model_launches_antigravity_on_the_parity_argon_model(
 
     run_dir = tmp_path / "out" / "qid" / "as-shipped" / "antigravity"
     argv = (run_dir / "argv.txt").read_text(encoding="utf-8").splitlines()
-    assert argv[argv.index("--model") + 1] == "gemini-4-argon-high"
-    assert meta["effort_requested"] == "high"
+    assert argv[argv.index("--model") + 1] == "gemini-4-neon-xhigh"
+    assert meta["model_source"] == "parity table"
+    assert meta["effort_requested"] == "xhigh"
 
 
-def test_a_codex_run_naming_no_effort_passes_and_records_the_parity_effort(
+def test_a_codex_run_naming_no_model_or_effort_passes_and_records_the_parity_ones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Codex run naming no model or effort runs on its config's model at the parity effort.
+    """A Codex run naming no model or effort runs on the parity model at the parity effort.
 
     Under the no-tools condition the harness ignores its own config, so the model and effort the
     run records are the ones its argv carries.
     """
-    config = tmp_path / "config.toml"
-    config.write_text('model = "gpt-from-config"' + chr(10), encoding="utf-8")
-    monkeypatch.setattr(cross_family_ask, "CODEX_CONFIG", config)
     monkeypatch.setattr(
         cross_family_ask.subprocess, "run", _stub_run("an answer")
     )
@@ -118,9 +119,9 @@ def test_a_codex_run_naming_no_effort_passes_and_records_the_parity_effort(
     run_dir = tmp_path / "out" / "qid" / "no-tools" / "codex"
     argv = (run_dir / "argv.txt").read_text(encoding="utf-8").splitlines()
     assert "--ignore-user-config" in argv
-    assert argv[argv.index("--model") + 1] == "gpt-from-config"
+    assert argv[argv.index("--model") + 1] == "gpt-6.2-astra"
     assert 'model_reasoning_effort="medium"' in argv
-    assert meta["model_source"] == str(config)
+    assert meta["model_source"] == "parity table"
     assert meta["effort_requested"] == "medium"
 
 
@@ -823,21 +824,31 @@ def test_a_character_outside_the_console_codepage_survives_the_trip_to_a_stdin_c
 # ── the codex model is named on every run ───────────────────────────────────
 
 
-def test_the_codex_model_is_read_from_the_config_and_its_source_recorded(
+def test_a_codex_model_named_on_the_flag_is_launched_and_its_source_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = tmp_path / "config.toml"
-    config.write_text('model = "gpt-from-config"' + chr(10), encoding="utf-8")
-    monkeypatch.setattr(cross_family_ask, "CODEX_CONFIG", config)
+    monkeypatch.setattr(
+        cross_family_ask.subprocess, "run", _stub_run("an answer")
+    )
+    monkeypatch.setattr(
+        cross_family_ask, "harness_version", lambda *a, **k: "stub-version"
+    )
 
-    assert cross_family_ask.resolve_codex_model(None) == (
-        "gpt-from-config",
-        str(config),
+    meta = cross_family_ask.run_one(
+        "qid",
+        "no-tools",
+        "question",
+        tmp_path,
+        tmp_path / "out",
+        5,
+        cross_family_ask.resolve_launch("codex", "gpt-from-flag", None),
     )
-    assert cross_family_ask.resolve_codex_model("gpt-from-flag") == (
-        "gpt-from-flag",
-        "flag",
-    )
+
+    run_dir = tmp_path / "out" / "qid" / "no-tools" / "codex"
+    argv = (run_dir / "argv.txt").read_text(encoding="utf-8").splitlines()
+    assert argv[argv.index("--model") + 1] == "gpt-from-flag"
+    assert meta["model_resolved"] == "gpt-from-flag"
+    assert meta["model_source"] == "flag"
 
 
 def test_a_run_with_no_usable_answer_says_so_in_words_at_the_end_of_its_output(
@@ -1223,9 +1234,6 @@ def test_an_effort_disagreeing_with_the_antigravity_id_is_refused_before_any_fam
     monkeypatch.setattr(
         cross_family_ask.shutil, "which", lambda *a, **k: "/stub/harness"
     )
-    config = tmp_path / "config.toml"
-    config.write_text('model = "gpt-from-config"' + chr(10), encoding="utf-8")
-    monkeypatch.setattr(cross_family_ask, "CODEX_CONFIG", config)
     (tmp_path / "q.txt").write_text("question", encoding="utf-8")
     (tmp_path / "out" / "qid" / "as-shipped").mkdir(parents=True)
 
@@ -1248,15 +1256,15 @@ def test_an_effort_disagreeing_with_the_antigravity_id_is_refused_before_any_fam
         ]
 
     monkeypatch.setattr(sys, "argv", argv("medium"))
-    with pytest.raises(SystemExit, match="pass gemini-4-argon-medium"):
+    with pytest.raises(SystemExit, match="pass gemini-4-neon-medium"):
         cross_family_ask.main()
     assert launched == []
 
-    monkeypatch.setattr(sys, "argv", argv("high"))
+    monkeypatch.setattr(sys, "argv", argv("xhigh"))
     cross_family_ask.main()
     assert [(call[6].family, call[6].effort) for call in launched] == [
-        ("codex", "high"),
-        ("antigravity", "high"),
+        ("codex", "xhigh"),
+        ("antigravity", "xhigh"),
     ]
 
 
@@ -1300,23 +1308,11 @@ def test_a_family_prompt_flag_naming_a_missing_file_is_refused(
     assert launched == []
 
 
-@pytest.mark.parametrize(
-    ("argv", "refusal"),
-    [
-        (["--families", "codex"], "codex model is unnamed"),
-        (
-            ["--families", "claude", "--effort", "turbo"],
-            "claude effort 'turbo'",
-        ),
-    ],
-)
 def test_a_launch_a_family_refuses_is_refused_at_the_flag_before_any_family_launches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    argv: list[str],
-    refusal: str,
 ) -> None:
-    """An unnamed Codex model and a Claude effort the harness would ignore refuse at the flag."""
+    """A Claude effort the harness would ignore refuses at the flag."""
     launched: list[tuple] = []
 
     def stub_run_one(*a: object, **k: object) -> dict:
@@ -1326,9 +1322,6 @@ def test_a_launch_a_family_refuses_is_refused_at_the_flag_before_any_family_laun
     monkeypatch.setattr(cross_family_ask, "run_one", stub_run_one)
     monkeypatch.setattr(
         cross_family_ask.shutil, "which", lambda *a, **k: "/stub/harness"
-    )
-    monkeypatch.setattr(
-        cross_family_ask, "CODEX_CONFIG", tmp_path / "absent" / "config.toml"
     )
     (tmp_path / "q.txt").write_text("question", encoding="utf-8")
     (tmp_path / "out" / "qid" / "as-shipped").mkdir(parents=True)
@@ -1341,7 +1334,10 @@ def test_a_launch_a_family_refuses_is_refused_at_the_flag_before_any_family_laun
             "qid",
             "--prompt-file",
             str(tmp_path / "q.txt"),
-            *argv,
+            "--families",
+            "claude",
+            "--effort",
+            "turbo",
             "--cwd",
             str(tmp_path),
             "--out",
@@ -1349,7 +1345,7 @@ def test_a_launch_a_family_refuses_is_refused_at_the_flag_before_any_family_laun
         ],
     )
 
-    with pytest.raises(SystemExit, match=refusal):
+    with pytest.raises(SystemExit, match="claude effort 'turbo'"):
         cross_family_ask.main()
     assert launched == []
 
