@@ -117,27 +117,74 @@ def _broken_chunk(path: Path) -> Path:
     return path
 
 
-def _short_phys(path: Path, *, after_pixels: bool) -> Path:
-    """Write at ``path`` a PNG holding a two-byte ``pHYs`` chunk; return ``path``.
+PIXEL_FRAME = np.random.default_rng(256).integers(
+    0, 255, (256, 256, 3), dtype=np.uint8
+)
+"""An RGB noise frame whose PNG Pillow writes in several pixel chunks."""
+SHORT_PHYS = _png_chunk(b"pHYs", b"\x00\x00")
+"""A ``pHYs`` chunk of two bytes, which Pillow refuses as shorter than nine."""
 
-    Pillow parses a ``pHYs`` chunk before the pixel chunks at its open and one after them at its
-    decode, and refuses a ``pHYs`` shorter than nine bytes either way.
+
+def _oversized_text() -> bytes:
+    """Return a ``zTXt`` chunk of XMP that inflates past Pillow's ``MAX_TEXT_CHUNK``."""
+    from PIL import PngImagePlugin
+
+    spaces = b" " * (2 * PngImagePlugin.MAX_TEXT_CHUNK)
+    return _png_chunk(
+        b"zTXt", b"XML:com.adobe.xmp\x00\x00" + zlib.compress(spaces)
+    )
+
+
+def _frame_with_chunk(path: Path, chunk: bytes, place: str) -> Path:
+    """Write at ``path`` :data:`PIXEL_FRAME`'s PNG holding ``chunk``; return ``path``.
+
+    ``place`` puts ``chunk`` before the pixel chunks, between the first two, or after the last.
     """
-    whole = _jpeg(8, "RGB", "PNG")
+    buf = io.BytesIO()
+    Image.fromarray(PIXEL_FRAME, "RGB").save(buf, "PNG")
+    whole = buf.getvalue()
     parts, at = [], 8
     while at < len(whole):
         (length,) = struct.unpack(">I", whole[at : at + 4])
         parts.append(whole[at : at + 12 + length])
         at += 12 + length
-    short = _png_chunk(b"pHYs", b"\x00\x00")
-    placed = (
-        parts[:-1] + [short, parts[-1]]
-        if after_pixels
-        else [parts[0], short, *parts[1:]]
-    )
+    pixels = [i for i, part in enumerate(parts) if part[4:8] == b"IDAT"]
+    assert len(pixels) > 1, "the frame was written in one pixel chunk"
+    at = {"before": pixels[0], "between": pixels[1], "after": pixels[-1] + 1}[
+        place
+    ]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(placed))
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n" + b"".join([*parts[:at], chunk, *parts[at:]])
+    )
     return path
+
+
+def _damaged_pixels(path: Path, after: bytes) -> Path:
+    """Write :data:`PIXEL_FRAME`'s PNG with ``after`` past its pixels and its pixels damaged.
+
+    Sixty-four bytes of the second pixel chunk's compressed data are zeroed, its length, type and
+    checksum left whole. Returns ``path``.
+    """
+    whole = bytearray(_frame_with_chunk(path, after, "after").read_bytes())
+    data = whole.find(b"IDAT", whole.find(b"IDAT") + 4) + 4 + 1000
+    whole[data : data + 64] = bytes(64)
+    path.write_bytes(bytes(whole))
+    return path
+
+
+def _read_frame(path: Path) -> np.ndarray:
+    """Return the pixels the platform's reader decodes from the photograph at ``path``."""
+    from tcip_mcp.pipelines.raster_source import SourceHeader
+
+    with SourceHeader(path).open_at_route_count() as source:
+        return np.asarray(source.image)
+
+
+def _beyond_the_pixel_limit() -> str:
+    """Return how a refusal for a photograph past Pillow's pixel limit ends."""
+    limit = 2 * Image.MAX_IMAGE_PIXELS / 1_000_000
+    return f"it states more pixels than the platform opens, {limit:.1f} megapixels."
 
 
 def _ingested(project: Path, source: Path) -> IngestManifest:
@@ -514,32 +561,81 @@ def test_a_photograph_stating_more_pixels_than_pillow_opens_is_refused_and_the_r
         {
             "source": str(huge),
             "reason": f"The photograph at {huge} could not be read ({pillow.value}); "
-            f"{REPLACE}",
+            f"{_beyond_the_pixel_limit()}",
         }
     ]
 
 
-@pytest.mark.parametrize(
-    "after_pixels", [False, True], ids=["at_open", "at_decode"]
-)
-def test_a_photograph_holding_a_truncated_chunk_is_refused_and_the_rest_copy(
-    project: Path, tmp_path: Path, after_pixels: bool
+@pytest.mark.parametrize("place", ["before", "between"])
+def test_a_truncated_chunk_before_or_among_the_pixel_chunks_is_refused_and_the_rest_copy(
+    project: Path, tmp_path: Path, place: str
 ) -> None:
-    """A PNG whose ``pHYs`` chunk is cut short is named with Pillow's reason, at open or decode."""
+    """A PNG whose cut-short ``pHYs`` comes before or among its pixel chunks is refused by name."""
     raw = tmp_path / "raw"
     _readable(raw / "a.jpg")
-    short = _short_phys(raw / "short.png", after_pixels=after_pixels)
+    short = _frame_with_chunk(raw / "short.png", SHORT_PHYS, place)
 
     manifest = _ingested(project, raw)
 
     assert _placed(manifest) == {"a.jpg"}
-    assert manifest.refused == [
-        {
-            "source": str(short),
-            "reason": f"The photograph at {short} could not be read "
-            f"(Truncated pHYs chunk); {REPLACE}",
-        }
-    ]
+    (refused,) = manifest.refused
+    assert refused["source"] == str(short)
+    assert refused["reason"].startswith(
+        f"The photograph at {short} could not be read ("
+    ), refused
+    assert refused["reason"].endswith(REPLACE), refused
+
+
+@pytest.mark.parametrize(
+    "chunk",
+    [SHORT_PHYS, _oversized_text()],
+    ids=["short_phys", "oversized_xmp"],
+)
+def test_a_photograph_whose_pixels_decode_whole_is_copied_whatever_chunk_follows_them(
+    project: Path, tmp_path: Path, chunk: bytes
+) -> None:
+    """A PNG whose pixel chunks decode whole is copied and read, though Pillow refuses a later one.
+
+    The chunk after the pixels is a cut-short ``pHYs`` or XMP inflating past Pillow's text limit;
+    the copy reads back as the frame written.
+    """
+    raw = tmp_path / "raw"
+    _readable(raw / "a.jpg")
+    _frame_with_chunk(raw / "tagged.png", chunk, "after")
+
+    manifest = _ingested(project, raw)
+
+    assert _placed(manifest) == {"a.jpg", "tagged.png"}
+    assert manifest.refused == []
+    (copied,) = (
+        Path(f.dest) for f in manifest.files if f.dest.endswith(".png")
+    )
+    assert np.array_equal(_read_frame(copied), PIXEL_FRAME)
+
+
+def test_damaged_pixels_are_refused_for_their_damage_whatever_chunk_follows_them(
+    project: Path, tmp_path: Path
+) -> None:
+    """A PNG with damaged pixels is refused for that damage, though a later chunk is refused too.
+
+    The same damage with nothing after the pixels and with XMP past Pillow's text limit after
+    them gives one reason, apart from the path.
+    """
+    raw = tmp_path / "raw"
+    _readable(raw / "a.jpg")
+    _damaged_pixels(raw / "plain.png", b"")
+    _damaged_pixels(raw / "tagged.png", _oversized_text())
+
+    manifest = _ingested(project, raw)
+
+    assert _placed(manifest) == {"a.jpg"}
+    reasons = {
+        Path(r["source"]).name: r["reason"].replace(
+            r["source"], "<photograph>"
+        )
+        for r in manifest.refused
+    }
+    assert reasons["tagged.png"] == reasons["plain.png"], reasons
 
 
 def test_a_photograph_whose_decode_meets_a_broken_chunk_is_refused_and_the_rest_copy(
@@ -661,9 +757,24 @@ def test_inference_names_a_photograph_stating_more_pixels_than_pillow_opens(
         Image.open(huge)
 
     assert _inferred(tmp_path, checkpoint, capture) == {
-        "error": f"The photograph at {huge} could not be read ({pillow.value}); {REPLACE}"
+        "error": f"The photograph at {huge} could not be read ({pillow.value}); "
+        f"{_beyond_the_pixel_limit()}"
     }
     assert not _published(capture)
+
+
+def test_inference_reads_a_photograph_whose_pixels_decode_whole_before_a_refused_chunk(
+    tmp_path: Path, checkpoint: str
+) -> None:
+    """A capture holding a PNG with XMP past Pillow's text limit after its pixels is inferred."""
+    capture = _capture(tmp_path)
+    _readable(capture / "a.jpg")
+    _frame_with_chunk(capture / "tagged.png", _oversized_text(), "after")
+
+    answer = _inferred(tmp_path, checkpoint, capture)
+
+    assert "error" not in answer, answer
+    assert _published(capture)
 
 
 def test_ingest_and_inference_give_one_reason_for_one_cut_photograph(

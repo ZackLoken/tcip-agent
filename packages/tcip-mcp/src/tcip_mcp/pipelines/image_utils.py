@@ -66,22 +66,24 @@ class LogicalImageError(Exception):
 
 @dataclass(frozen=True)
 class UnreadPhotograph:
-    """One photograph that will not read: its file, why, and whether a decoder for it is installed.
+    """One photograph that will not read: its file, why, and whether a readable copy would cure it.
 
-    ``decoder_installed`` is ``False`` for a file whose extension no installed decoder reads,
-    which a readable copy of it would not cure.
+    ``decoder_installed`` is ``False`` for a file whose extension no installed decoder reads.
+    ``pixel_limit`` is the most pixels the platform opens, for a photograph stating more, and
+    ``None`` otherwise. A readable copy of the original cures neither.
     """
 
     path: Path
     cause: str
     decoder_installed: bool
+    pixel_limit: int | None
 
 
 class UnreadablePhotographError(LogicalImageError):
     """Photographs that will not read, each named with its cause in one sentence.
 
-    The sentence ends by asking for a readable copy of the original where a decoder for the file
-    is installed.
+    The sentence asks for a readable copy of the original of each damaged photograph, and says of
+    one past the pixel limit that it states more pixels than the platform opens, in megapixels.
     """
 
     def __init__(self, photographs: Sequence[UnreadPhotograph]) -> None:
@@ -92,21 +94,36 @@ class UnreadablePhotographError(LogicalImageError):
 
 def _unreadable_sentence(photographs: Sequence[UnreadPhotograph]) -> str:
     """Return the one sentence naming each of ``photographs`` with its cause."""
+    damaged = [
+        p for p in photographs if p.decoder_installed and p.pixel_limit is None
+    ]
+    limits = [p.pixel_limit for p in photographs if p.pixel_limit is not None]
     if len(photographs) == 1:
         (one,) = photographs
         said = f"The photograph at {one.path} could not be read ({one.cause})"
-        advice = "replace it with a readable copy of the original"
+        replace, states = "replace it", "it states"
     else:
         named = [f"{p.path} ({p.cause})" for p in photographs]
         said = f"The photographs at {', '.join(named[:-1])} and {named[-1]} could not be read"
-        advice = (
-            "replace each with a readable copy of the original"
-            if all(p.decoder_installed for p in photographs)
-            else "replace each damaged one with a readable copy of the original"
+        replace = (
+            "replace each"
+            if len(damaged) == len(photographs)
+            else "replace each damaged one"
         )
-    if not any(p.decoder_installed for p in photographs):
-        return f"{said}."
-    return f"{said}; {advice}."
+        states = (
+            "each states"
+            if len(limits) == len(photographs)
+            else "each refused for its size states"
+        )
+    endings = [said]
+    if damaged:
+        endings.append(f"{replace} with a readable copy of the original")
+    if limits:
+        megapixels = limits[0] / 1_000_000
+        endings.append(
+            f"{states} more pixels than the platform opens, {megapixels:.1f} megapixels"
+        )
+    return f"{'; '.join(endings)}."
 
 
 class ImageNotNamedError(LogicalImageError):

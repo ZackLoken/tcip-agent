@@ -20,7 +20,7 @@ import os
 from collections import OrderedDict
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol, Self
 
@@ -34,6 +34,7 @@ from tcip_mcp.pipelines.data.band_groups import (
 
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
+    from PIL.PngImagePlugin import PngImageFile
     from rasterio.io import DatasetReader
 
     from tcip_mcp.pipelines.postprocessing.orthomosaic_mapping import (
@@ -731,7 +732,9 @@ def _photo_facts(image: PILImage) -> tuple[int, tuple[int, int]]:
     return len(image.getbands()), oriented_size(image)
 
 
-def _unread(path: Path, cause: str, *, decoder_installed: bool) -> Exception:
+def _unread(
+    path: Path, cause: str, *, decoder_installed: bool, pixel_limit: int | None
+) -> Exception:
     """Return the :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` of ``path``."""
     from tcip_mcp.pipelines.image_utils import (
         UnreadablePhotographError,
@@ -739,8 +742,31 @@ def _unread(path: Path, cause: str, *, decoder_installed: bool) -> Exception:
     )
 
     return UnreadablePhotographError(
-        [UnreadPhotograph(path, cause, decoder_installed)]
+        [UnreadPhotograph(path, cause, decoder_installed, pixel_limit)]
     )
+
+
+@cache
+def _png_read_by_its_pixels() -> type[PngImageFile]:
+    """Return Pillow's PNG reader, whose decode a chunk after the pixel chunks cannot fail.
+
+    ``ImageFile.load`` decodes the pixel chunks, calls ``load_end`` to parse the chunks after
+    them, and then raises if the pixel decoder ended in error. This reader's ``load_end`` stops
+    its parse at the first chunk Pillow refuses (:func:`_pillow_refusals`) rather than raising, so
+    the load's pixel check still runs; an ``OSError`` carrying an ``errno`` propagates.
+    """
+    from PIL import PngImagePlugin
+
+    class PngReadByItsPixels(PngImagePlugin.PngImageFile):
+        def load_end(self) -> None:
+            """Parse the chunks after the pixels up to the first one Pillow refuses."""
+            try:
+                super().load_end()
+            except _pillow_refusals() as exc:
+                if isinstance(exc, OSError) and exc.errno is not None:
+                    raise
+
+    return PngReadByItsPixels
 
 
 def _pillow_refusals() -> tuple[type[Exception], ...]:
@@ -761,16 +787,17 @@ def _pillow_refusals() -> tuple[type[Exception], ...]:
 def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:
     """Return the photograph at ``path`` as ``PIL.Image.open`` identifies ``file``, undecoded.
 
-    ``file`` is the photograph's own file or its bytes held in memory. Pillow's own refusal
-    (:func:`_pillow_refusals`) raises
-    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path`` with
-    Pillow's cause; a ``path`` whose extension no installed decoder reads is named for that.
-    An ``OSError`` carrying an ``errno`` (the file missing, held or denied) propagates.
+    ``file`` is the photograph's own file or its bytes held in memory; a PNG is answered by
+    :func:`_png_read_by_its_pixels`'s reader. Pillow's own refusal (:func:`_pillow_refusals`)
+    raises :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path``
+    with Pillow's cause; a ``path`` whose extension no installed decoder reads is named for that,
+    and one past Pillow's pixel limit with that limit. An ``OSError`` carrying an ``errno`` (the
+    file missing, held or denied) propagates.
     """
-    from PIL import Image, UnidentifiedImageError
+    from PIL import Image, PngImagePlugin, UnidentifiedImageError
 
     try:
-        return Image.open(file)
+        image = Image.open(file)
     except _pillow_refusals() as exc:
         if isinstance(exc, OSError) and exc.errno is not None:
             raise
@@ -780,13 +807,29 @@ def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:
                 path,
                 f"no decoder for {ext} files is installed in this environment",
                 decoder_installed=False,
+                pixel_limit=None,
             ) from exc
         cause = (
             "Pillow recognizes no image format in its bytes"
             if isinstance(exc, UnidentifiedImageError)
             else str(exc)
         )
-        raise _unread(path, cause, decoder_installed=True) from exc
+        # Pillow refuses an open past twice MAX_IMAGE_PIXELS (Image._decompression_bomb_check).
+        pixel_limit = (
+            2 * Image.MAX_IMAGE_PIXELS
+            if isinstance(exc, Image.DecompressionBombError)
+            and Image.MAX_IMAGE_PIXELS is not None
+            else None
+        )
+        raise _unread(
+            path, cause, decoder_installed=True, pixel_limit=pixel_limit
+        ) from exc
+    if type(image) is not PngImagePlugin.PngImageFile:
+        return image
+    with image:
+        if not isinstance(file, Path):
+            file.seek(0)
+        return _png_read_by_its_pixels()(file)
 
 
 def _loaded(path: Path, image: PILImage) -> None:
@@ -801,7 +844,9 @@ def _loaded(path: Path, image: PILImage) -> None:
     except _pillow_refusals() as exc:
         if isinstance(exc, OSError) and exc.errno is not None:
             raise
-        raise _unread(path, str(exc), decoder_installed=True) from exc
+        raise _unread(
+            path, str(exc), decoder_installed=True, pixel_limit=None
+        ) from exc
 
 
 class PhotographicSource(_ClosableSource):
@@ -817,7 +862,7 @@ class PhotographicSource(_ClosableSource):
     def __init__(self, opened: PILImage, num_channels: int) -> None:
         """Decode the photograph ``opened``, which its caller holds open and closes.
 
-        ``opened`` is the photograph as ``PIL.Image.open`` answered it, its pixels not yet decoded.
+        ``opened`` is the photograph as its caller opened it, its pixels already decoded.
         """
         from tcip_annotation.utils import auto_orient_image
 
