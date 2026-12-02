@@ -6,49 +6,44 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Auto-cleanup needs vitest globals (not enabled here), so clean up explicitly.
 
 import { api } from "@/api/client";
 import { resultsApi } from "@/api/inference";
-import { subjectsApi } from "@/api/subjects";
 import type { ImageBands, ScorerEntry } from "@/api/types.generated";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { HelpOverlay } from "@/components/HelpOverlay";
 import { useBandSelection } from "@/hooks/useBandSelection";
 import { NO_BAND_CHOICE, type BandChoice } from "@/lib/bandSelection";
-import { adoptLoad, refusedRegistryKey, SUBJECT_CONTROL_ID } from "@/lib/registrySave";
-import { NO_MATCHES, reviewItems, type ReviewItem } from "@/lib/reviewItems";
 import { useStore } from "@/store";
 import type { AnnotateView, SubjectState } from "@/store/types";
-import { ANNOTATE_ANSWERS, loadOf, registryOf, SECOND_SUBJECT } from "@/test/annotate";
+import { ANNOTATE_ANSWERS, loadOf } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
 import { REGISTERED_MODELS } from "@/test/deliveryRecords";
-import {
-  BARE_REGISTRY,
-  LABEL_ANSWERS,
-  SERVED_ATTRIBUTES,
-  storedOf,
-  tokenOf,
-  UNSTORED,
-} from "@/test/labels";
+import { LABEL_ANSWERS, SERVED_ATTRIBUTES, storedOf, UNSTORED } from "@/test/labels";
 import { QUEUE_ANSWERS } from "@/test/queue";
 import { thrown } from "@/test/refusals";
 import { openTestProject, RAW_SELECTION, SELECTED_SUBJECT, selected } from "@/test/store";
 
 const initialStoreState = useStore.getState();
 
-const { registry_saved: REGISTRY_SAVED, registry_loaded: REGISTRY_LOADED } = LABEL_ANSWERS;
-const LOADED = storedOf(REGISTRY_LOADED);
+const LOADED = storedOf(LABEL_ANSWERS.registry_loaded);
 
 /** The subjects the load route served, and the one subject they declare, by name. */
 const SERVED = LOADED.subjects;
 const [SERVED_NAME] = Object.keys(SERVED);
 
-/** The subject menu's entry of the served subject, and the pill naming it or nothing. */
-const SERVED_PILL = new RegExp(`^${SERVED_NAME}`);
-const SUBJECT_PILL = new RegExp(`${SERVED_NAME}|select subject`);
+/** That `control` is shown disabled and stays focusable, its `reason` its accessible
+ *  description and its hover title. */
+function expectBlocked(control: HTMLElement, reason: string) {
+  expect(control).toHaveAttribute("aria-disabled", "true");
+  expect(control).not.toBeDisabled();
+  expect(control).toHaveAccessibleDescription(reason);
+  expect(control).toHaveAttribute("title", reason);
+}
 
 const modeButton = (name: "Box" | "Polygon" | "Point") =>
   screen.getByRole("button", { name: new RegExp(`^${name}$`) });
@@ -76,7 +71,6 @@ function renderToolbar(
     view?: AnnotateView;
     onView?: (next: AnnotateView) => void;
     predictionsAvailable?: boolean;
-    focused?: ReviewItem | null;
   },
 ) {
   render(
@@ -84,7 +78,6 @@ function renderToolbar(
       view={extra?.view ?? { proposals: true, predictions: true }}
       onView={extra?.onView ?? (() => {})}
       predictionsAvailable={extra?.predictionsAvailable ?? false}
-      focused={extra?.focused ?? null}
       onSave={() => {}}
       onCancelSave={extra?.onCancelSave ?? (() => {})}
       saveDisabled={false}
@@ -158,7 +151,10 @@ describe("AnnotateToolbar engine prompt", () => {
     const onPropose = vi.fn();
     renderToolbar(NO_BAND_CHOICE, { onPropose });
     fireEvent.click(promptToggle());
-    expect(screen.getByRole("button", { name: "Propose" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("button", { name: "Propose" }),
+      "Click objects or draw boxes around them to hold prompts first",
+    );
     act(() => {
       useStore.getState().addPromptPoint([10, 10]);
       useStore.getState().addPromptBox([20, 20, 40, 40]);
@@ -190,7 +186,7 @@ describe("AnnotateToolbar engine prompt", () => {
     });
 
     expect(promptToggle()).toHaveTextContent("Proposing");
-    expect(screen.getByRole("button", { name: "Find" })).toBeDisabled();
+    expectBlocked(screen.getByRole("button", { name: "Find" }), "A prompt is being sent");
     fireEvent.click(screen.getByRole("button", { name: "Find" }));
     expect(onPhrase).not.toHaveBeenCalled();
   });
@@ -217,27 +213,18 @@ describe("AnnotateToolbar draw mode", () => {
     expect(modeButton("Point")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("counts points in the subject pill alongside boxes, polygons and ratings", () => {
-    openOnLoadedPhotograph();
-    renderToolbar();
-    fireEvent.click(modeButton("Point"));
-    act(() => {
-      const s = useStore.getState();
-      s.setActiveSubject("tip");
-      s.add("points", { x: 1, y: 2, subject: "tip", attributes: {} });
-      s.add("points", { x: 3, y: 4, subject: "tip", attributes: {} });
-      s.add("points", { x: 5, y: 6, subject: "other", attributes: {} });
-    });
-    // The pill shows the active subject's own count: a placed point is an annotation like any other.
-    expect(screen.getByText("(2)")).toBeInTheDocument();
-  });
-
   it("Snap and Stream stay polygon-only in point mode (they have no meaning for a point)", () => {
     renderToolbar();
     fireEvent.click(modeButton("Point"));
     openEdit();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Snap" })).toBeDisabled();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Stream" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Snap" }),
+      "Snap: in polygon mode only",
+    );
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Stream" }),
+      "Stream: in polygon mode only",
+    );
   });
 
   it("the Edit menu holds the five editing tools and nothing else", () => {
@@ -264,7 +251,10 @@ describe("AnnotateToolbar draw mode", () => {
       "Proposals",
       "Predictions",
     ]);
-    expect(screen.getByRole("menuitemcheckbox", { name: "Predictions" })).toBeDisabled();
+    expectBlocked(
+      screen.getByRole("menuitemcheckbox", { name: "Predictions" }),
+      "Choose predictions on the project card",
+    );
 
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Labels" }));
     expect(useStore.getState().annotateUi.visible).toBe(false);
@@ -320,8 +310,7 @@ describe("AnnotateToolbar Cut item", () => {
     renderToolbar();
     openEdit();
     const cutItem = screen.getByRole("menuitemcheckbox", { name: "Cut" });
-    expect(cutItem).toBeDisabled();
-    expect(cutItem).toHaveAttribute("title", "Cut: in polygon mode only");
+    expectBlocked(cutItem, "Cut: in polygon mode only");
   });
 
   it("states the how-to once enabled, in polygon mode", () => {
@@ -329,7 +318,7 @@ describe("AnnotateToolbar Cut item", () => {
     fireEvent.click(modeButton("Polygon"));
     openEdit();
     const cutItem = screen.getByRole("menuitemcheckbox", { name: "Cut" });
-    expect(cutItem).not.toBeDisabled();
+    expect(cutItem).not.toHaveAttribute("aria-disabled");
     expect(cutItem).toHaveAttribute(
       "title",
       "Click two points on either side of the selected polygon to split it (x)",
@@ -337,328 +326,22 @@ describe("AnnotateToolbar Cut item", () => {
   });
 });
 
-describe("AnnotateToolbar subject authoring", () => {
-  function seedDataset() {
-    openTestProject(selected({ count: 0 }));
-  }
-
-  function openSubjectMenu() {
-    fireEvent.click(screen.getByRole("button", { name: /select subject/ }));
-  }
-
-  /** Answer the name prompt, then the description prompt, each with the next of `answers`. */
-  function answerPrompt(...answers: (string | null)[]) {
-    const spy = vi.spyOn(window, "prompt");
-    for (const answer of answers) spy.mockReturnValueOnce(answer);
-    return spy;
-  }
-
-  it("registers a typed name with its surrounding whitespace stripped and its description", async () => {
-    // An untrimmed registry key would open a second subject that reads as the first.
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("  husk  ", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME, "husk"]);
-    expect(useStore.getState().gui.active_subject).toBe("husk");
-    expect(saveSpy).toHaveBeenCalledTimes(1);
-    expect(saveSpy.mock.calls[0][0].subjects).toEqual({
-      ...SERVED,
-      husk: { description: "one husk" },
-    });
-  });
-
-  it("adds nothing when the description prompt is dismissed", async () => {
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("husk", null);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("selects an existing subject rather than resetting its attribute definitions", async () => {
-    seedDataset();
-    const both = { ...SERVED, ...registryOf(SECOND_SUBJECT) };
-    act(() => useStore.getState().setRegistry(both, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt(SERVED_NAME);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(useStore.getState().registry.subjects).toEqual(both);
-    expect(useStore.getState().gui.active_subject).toBe(SERVED_NAME);
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("adds nothing when the prompt is dismissed or answered with only whitespace", async () => {
-    seedDataset();
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    const promptSpy = answerPrompt(null);
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-
-    promptSpy.mockReturnValue("   ");
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(Object.keys(useStore.getState().registry.subjects)).toEqual([SERVED_NAME]);
-    expect(useStore.getState().gui.active_subject).toBeNull();
-    expect(saveSpy).not.toHaveBeenCalled();
-  });
-
-  it("posts the loaded registry version and stores the version the save returns", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockResolvedValue(REGISTRY_SAVED);
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    expect(tokenOf(saveSpy.mock.calls[0][0].version)).toBe(LOADED.version);
-    expect(tokenOf(useStore.getState().registry.version)).toBe(REGISTRY_SAVED.version);
-  });
-
-  it("reloads the registry from the server when the save is refused", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // The refused optimistic add is discarded in favor of what the server actually holds.
-    expect(useStore.getState().registry.subjects).toEqual(LOADED.subjects);
-    expect(tokenOf(useStore.getState().registry.version)).toBe(LOADED.version);
-  });
-
-  it("stands a refused new subject on the dataset's new-subject key, shown by the canvas and not the toolbar, until the next add lands", async () => {
-    seedDataset();
-    act(() => adoptLoad(REGISTRY_LOADED));
-    const stale = LABEL_ANSWERS.registry_stale;
-    const saveSpy = vi.spyOn(subjectsApi, "save").mockRejectedValueOnce(await thrown(stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk", "husk", "one husk");
-    renderToolbar();
-
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    const key = refusedRegistryKey("new subject", useStore.getState().gui.dataset!.dataset_root);
-    expect(useStore.getState().notifications).toEqual([
-      expect.objectContaining({
-        kind: "failure",
-        level: "error",
-        sentence: `Could not add the subject: ${stale.body.detail}`,
-        key,
-      }),
-    ]);
-    expect(screen.queryByTestId("entry-in-place")).toBeNull();
-
-    saveSpy.mockResolvedValue(REGISTRY_SAVED);
-    openSubjectMenu();
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-    expect(useStore.getState().notifications).toEqual([
-      expect.objectContaining({ key: undefined }),
-    ]);
-  });
-
-  it("gives the subject control the id focus returns to once a refused new subject is dismissed", () => {
-    seedDataset();
-    renderToolbar();
-    expect(screen.getByRole("button", { name: /select subject/ })).toHaveAttribute(
-      "id",
-      SUBJECT_CONTROL_ID,
-    );
-  });
-
-  it("reverts the optimistically set active subject when the save is refused", async () => {
-    seedDataset();
+describe("AnnotateToolbar subject and values", () => {
+  it("holds no subject control and no attribute value, which the Subjects pane holds", () => {
+    openOnLoadedPhotograph();
     act(() => {
-      adoptLoad(REGISTRY_LOADED);
+      useStore.getState().setRegistry(SERVED, UNSTORED);
       useStore.getState().setActiveSubject(SERVED_NAME);
     });
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(LABEL_ANSWERS.registry_stale));
-    vi.spyOn(subjectsApi, "load").mockResolvedValue(REGISTRY_LOADED);
-    answerPrompt("husk", "one husk");
     renderToolbar();
-
-    // The served subject is already active, so the pill reads its name rather than the default
-    // placeholder.
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT_PILL }));
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // "husk" was set optimistically as active; the refusal must not leave it active.
-    expect(useStore.getState().gui.active_subject).toBe(SERVED_NAME);
-  });
-
-  it("adopts the committed registry and keeps the active subject when the save's audit line is lost", async () => {
-    seedDataset();
-    act(() => {
-      adoptLoad(REGISTRY_LOADED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-    const gap = LABEL_ANSWERS.registry_audit_gap;
-    vi.spyOn(subjectsApi, "save").mockRejectedValue(await thrown(gap));
-    answerPrompt("husk", "one husk");
-    renderToolbar();
-
-    // The served subject is already active, so the pill reads its name rather than the default
-    // placeholder.
-    fireEvent.click(screen.getByRole("button", { name: SUBJECT_PILL }));
-    await act(() => Promise.resolve(fireEvent.click(screen.getByText("New subject"))));
-
-    // The committed body is adopted as though the save had answered 200, and the optimistic
-    // active subject is kept rather than reverted (unlike an ordinary refusal above).
-    expect(tokenOf(useStore.getState().registry.version)).toBe(gap.body.detail.what.version);
-    expect(useStore.getState().gui.active_subject).toBe("husk");
-  });
-});
-
-describe("AnnotateToolbar subject menu attributes", () => {
-  it("holds the active subject's attributes under the subject list, absent with no subject", () => {
-    openTestProject(selected({ count: 0 }));
-    act(() => useStore.getState().setRegistry(SERVED, UNSTORED));
-    renderToolbar();
-    fireEvent.click(screen.getByRole("button", { name: /select subject/ }));
-    expect(screen.queryByTestId("subject-attributes")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    expect(screen.getByTestId("subject-attributes")).toBeInTheDocument();
-    expect(screen.getByText(`${SERVED_NAME} attributes`)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add attribute" })).toBeInTheDocument();
-  });
-
-  it("holds no per-shape value select inside the menu", () => {
     const [declared] = Object.keys(SERVED_ATTRIBUTES);
-    openOnLoadedPhotograph();
-    act(() => {
-      useStore.getState().setRegistry(SERVED, UNSTORED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-    renderToolbar(NO_BAND_CHOICE, { focused: focusedNewBox() });
-    fireEvent.click(screen.getByRole("button", { name: SERVED_PILL }));
-    expect(screen.queryByRole("combobox", { name: declared })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(SERVED_NAME) })).toBeNull();
+    expect(screen.queryByRole("group", { name: declared })).toBeNull();
+    expect(screen.queryByRole("button", { name: /unset/ })).toBeNull();
   });
 });
 
-/** Put a box of the served subject holding no value on the canvas, and answer it as the focused
- *  item. */
-function focusedNewBox(): ReviewItem {
-  act(() =>
-    useStore
-      .getState()
-      .add("boxes", { x1: 0, y1: 0, x2: 5, y2: 5, subject: SERVED_NAME, attributes: {} }),
-  );
-  const { canvas } = useStore.getState();
-  const item = reviewItems({
-    canvas,
-    proposals: [],
-    matches: NO_MATCHES,
-    reviewing: false,
-    flags: canvas.flags,
-  }).at(-1);
-  if (!item) throw new Error("the canvas holds no item");
-  return item;
-}
-
-describe("AnnotateToolbar attribute value row", () => {
-  const [[DECLARED, { values: VALUES }]] = Object.entries(SERVED_ATTRIBUTES);
-  /** The row's button for the `i`th value, by the digit it is chosen with. */
-  const valueButton = (i: number) =>
-    screen.getByRole("button", { name: new RegExp(`^${i + 1} ${VALUES[i]},`) });
-
-  beforeEach(() => {
-    openOnLoadedPhotograph();
-    act(() => {
-      useStore.getState().setRegistry(SERVED, UNSTORED);
-      useStore.getState().setActiveSubject(SERVED_NAME);
-    });
-  });
-
-  /** The row's control that clears a value, chosen with 0. */
-  const unsetButton = () => screen.getByRole("button", { name: /^0 unset,/ });
-
-  it("shows 0 unset then the active subject's values, each with its digit, unset pressed until a value is chosen", () => {
-    renderToolbar();
-    const row = screen.getByRole("group", { name: DECLARED });
-    expect(Array.from(row.querySelectorAll("button"), (b) => b.getAttribute("aria-label"))).toEqual(
-      ["0 unset", ...VALUES.map((v, i) => `${i + 1} ${v}`)].map(
-        (text) => `${text}, ${DECLARED} new boxes take`,
-      ),
-    );
-    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
-    VALUES.forEach((_, i) => expect(valueButton(i)).toHaveAttribute("aria-pressed", "false"));
-  });
-
-  it("is absent on a subject that declares no attribute", () => {
-    act(() => useStore.getState().setRegistry(BARE_REGISTRY, UNSTORED));
-    renderToolbar();
-    expect(screen.queryByRole("group", { name: DECLARED })).toBeNull();
-  });
-
-  it("with nothing focused, chooses the active value, keeps it pressed again, and clears it by 0 unset", () => {
-    renderToolbar();
-    fireEvent.click(valueButton(1));
-    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
-    expect(valueButton(1)).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(valueButton(1));
-    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[1] });
-
-    fireEvent.click(unsetButton());
-    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
-    expect(unsetButton()).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("keeps the focused box's value when it is pressed again, and clears it by 0 unset", () => {
-    const focused = focusedNewBox();
-    renderToolbar(NO_BAND_CHOICE, { focused });
-    fireEvent.click(valueButton(0));
-    fireEvent.click(valueButton(0));
-    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
-      [DECLARED]: VALUES[0],
-    });
-
-    fireEvent.click(unsetButton());
-    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({});
-    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({});
-  });
-
-  it("sets the focused box's value with one click, which becomes the active value", () => {
-    const focused = focusedNewBox();
-    renderToolbar(NO_BAND_CHOICE, { focused });
-    fireEvent.click(valueButton(0));
-
-    expect(useStore.getState().canvas.boxes.at(-1)?.attributes).toEqual({
-      [DECLARED]: VALUES[0],
-    });
-    expect(useStore.getState().activeValues[SERVED_NAME]).toEqual({ [DECLARED]: VALUES[0] });
-    expect(valueButton(0)).toHaveAttribute("aria-pressed", "true");
-  });
-
+describe("AnnotateToolbar Help", () => {
   it("opens help from its Help button", () => {
     render(<HelpOverlay activeTab="annotate" />);
     renderToolbar();
@@ -1001,5 +684,242 @@ describe("AnnotateToolbar Complete toggle", () => {
     cleanup();
     renderToolbar(NO_BAND_CHOICE, { subjectState: null, onComplete });
     expect(screen.getByRole("checkbox", { name: /Complete/ })).toBeDisabled();
+  });
+});
+
+describe("AnnotateToolbar on one line", () => {
+  // jsdom lays nothing out and loads no stylesheet, so each control's width is stubbed below,
+  // in its full and its compact form, read from what the control renders; padding and the gap
+  // between controls read as zero. The full widths are the ones measured on a scratch project.
+  const FULL: Record<string, number> = {
+    tools: 232,
+    prompt: 89,
+    edit: 46,
+    view: 51,
+    save: 63,
+    bands: 120,
+    name: 295,
+    images: 153,
+    complete: 75,
+    help: 53,
+    more: 56,
+  };
+  const COMPACT: Record<string, number> = { tools: 96, name: 230, help: 30 };
+  /** Prompt armed, its phrase box, Find and Propose beside the toggle. */
+  const ARMED_PROMPT = 400;
+  let rowWidth = 0;
+  let resized: ResizeObserverCallback[] = [];
+
+  /** Whether the control `el` renders its compact form. */
+  function compact(el: HTMLElement): boolean {
+    const key = el.dataset.fit;
+    if (key === "tools") return !el.textContent?.includes("Point");
+    if (key === "help") return el.textContent === "?";
+    if (key === "name") return !!el.querySelector<HTMLElement>("span[title]")?.style.maxWidth;
+    return false;
+  }
+
+  beforeEach(() => {
+    resized = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resized.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.firstElementChild?.getAttribute("data-fit") === "tools" ? rowWidth : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const key = this.dataset.fit;
+      const width = !key
+        ? 0
+        : key.startsWith("divider")
+          ? 1
+          : key === "prompt" && this.querySelector('[aria-label="Phrase"]')
+            ? ARMED_PROMPT
+            : (compact(this) ? COMPACT : FULL)[key];
+      return {
+        width,
+        height: 30,
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: 30,
+      } as DOMRect;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Make the row `width` wide and let it measure itself again. */
+  function narrowTo(width: number) {
+    rowWidth = width;
+    act(() => resized.forEach((callback) => callback([], {} as ResizeObserver)));
+  }
+
+  /** Whether the control `key` names stands on the row, which an open More menu does not hold. */
+  const onRow = (key: string) => document.querySelector(`[data-fit="${key}"]`) !== null;
+
+  /** The steps the row shows taken, sorted by name. */
+  function taken(): string[] {
+    const name = currentName();
+    const steps: [string, boolean][] = [
+      ["help", screen.getByRole("button", { name: "Help" }).textContent === "?"],
+      ["tools", screen.getByRole("button", { name: "Point" }).textContent === ""],
+      ["name", !!screen.getByTitle(name).style.maxWidth],
+      ...["prompt", "bands", "images", "edit", "view"].map((key): [string, boolean] => [
+        key,
+        !onRow(key),
+      ]),
+    ];
+    return steps
+      .filter(([, on]) => on)
+      .map(([step]) => step)
+      .sort();
+  }
+
+  const currentName = () => useStore.getState().gui.dataset!.images[0].name;
+
+  it("shrinks Help, the tools and the image name, then folds Prompt, the images filter, Edit and View into More, in that order, and takes each back as the row widens", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 2000;
+    renderToolbar(NO_BAND_CHOICE);
+    // Without a band picker its step is never taken, so it reads as taken throughout.
+    const order = ["help", "tools", "name", "prompt", "images", "edit", "view"];
+    const full =
+      1 +
+      1 +
+      Object.entries(FULL).reduce(
+        (sum, [key, w]) => (key === "bands" || key === "more" ? sum : sum + w),
+        0,
+      );
+    const after = [
+      full,
+      full - FULL.help + COMPACT.help,
+      full - FULL.help + COMPACT.help - FULL.tools + COMPACT.tools,
+    ];
+    after.push(after[2] - FULL.name + COMPACT.name);
+    after.push(after[3] - FULL.prompt + FULL.more);
+    after.push(after[4] - FULL.images);
+    after.push(after[5] - FULL.edit);
+    after.push(after[6] - FULL.view);
+
+    expect(taken()).toEqual(["bands"]);
+    after.forEach((width, i) => {
+      narrowTo(width - 1);
+      expect(taken()).toEqual([...order.slice(0, i + 1), "bands"].sort());
+      expect(screen.queryByRole("button", { name: "More" }) !== null).toBe(i >= 3);
+    });
+    narrowTo(400);
+    expect(taken()).toEqual([...order, "bands"].sort());
+    narrowTo(2000);
+    expect(taken()).toEqual(["bands"]);
+  });
+
+  it("folds Prompt once armed past the row's room, and brings it back once disarmed in More", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(NO_BAND_CHOICE);
+    const full =
+      2 +
+      Object.entries(FULL).reduce(
+        (sum, [key, w]) => (key === "bands" || key === "more" ? sum : sum + w),
+        0,
+      );
+    narrowTo(full + 10);
+    expect(taken()).toEqual(["bands"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Prompt" }));
+    narrowTo(full + 10);
+    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Prompt" })).getByRole("button", {
+        name: "Prompt",
+      }),
+    );
+    narrowTo(full + 10);
+    expect(useStore.getState().annotateUi.prompt).toBe(false);
+    expect(taken()).toEqual(["bands"]);
+  });
+
+  it("wraps onto further lines, every never-folded control and More inside it, only while they are wider than the row after every step", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(NO_BAND_CHOICE);
+    const row = screen.getByRole("group", { name: "Tool" }).parentElement!;
+    const kept =
+      COMPACT.tools + 1 + FULL.save + 1 + COMPACT.name + FULL.complete + COMPACT.help + FULL.more;
+    expect(row).not.toHaveClass("flex-wrap");
+
+    narrowTo(kept - 1);
+    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+    expect(row).toHaveClass("flex-wrap");
+    for (const key of ["tools", "save", "name", "complete", "help", "more"]) {
+      expect(row.querySelector(`:scope > [data-fit="${key}"]`)).toBeVisible();
+    }
+
+    narrowTo(kept);
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(taken()).toEqual(["bands", "edit", "help", "images", "name", "prompt", "tools", "view"]);
+  });
+
+  it("folds the band picker after Prompt and before the images filter", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(bandChoiceOf(FOUR_BANDS));
+    expect(taken()).toEqual([]);
+    const shrunk =
+      2 +
+      Object.entries(FULL).reduce((sum, [key, w]) => (key === "more" ? sum : sum + w), 0) -
+      (FULL.help - COMPACT.help) -
+      (FULL.tools - COMPACT.tools) -
+      (FULL.name - COMPACT.name);
+    narrowTo(shrunk - FULL.prompt + FULL.more - 1);
+    expect(taken()).toEqual(["bands", "help", "name", "prompt", "tools"]);
+  });
+
+  it("reaches each folded control from More by its name, and works it there as on the row", () => {
+    openTestProject(selected({ count: 1 }));
+    rowWidth = 3000;
+    renderToolbar(bandChoiceOf(FOUR_BANDS));
+    narrowTo(300);
+    expect(screen.queryByRole("group", { name: "Prompt" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    const prompt = screen.getByRole("group", { name: "Prompt" });
+    expect(screen.getByLabelText("R band")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
+
+    fireEvent.click(within(prompt).getByRole("button", { name: "Prompt" }));
+    expect(useStore.getState().annotateUi.prompt).toBe(true);
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "View" })).getByRole("menuitemcheckbox", {
+        name: "Labels",
+      }),
+    );
+    expect(useStore.getState().annotateUi.visible).toBe(false);
+    fireEvent.change(screen.getByRole("combobox", { name: "Images" }), {
+      target: { value: "complete" },
+    });
+    expect(useStore.getState().annotateUi.imageFilter).toBe("complete");
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "true");
   });
 });

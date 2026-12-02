@@ -210,9 +210,9 @@ export function ReviewStrip({
           onJump={onJump}
         />
         <label className="flex items-center gap-1.5 text-tcip-muted">
-          Step
+          Review
           <select
-            aria-label="Step through"
+            aria-label="Review"
             className="tcip-select h-7 text-[13px]"
             value={scope}
             onChange={(e) => onScope(e.target.value as StepScope)}

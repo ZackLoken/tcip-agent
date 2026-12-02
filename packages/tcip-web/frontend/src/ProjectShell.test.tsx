@@ -65,6 +65,8 @@ vi.mock("@/components/Canvas/CanvasStage", async () => {
 type Page = {
   ProjectShell: typeof import("@/ProjectShell").ProjectShell;
   NotificationsPane: typeof import("@/components/Notifications").NotificationsPane;
+  StatusBar: typeof import("@/components/StatusBar").StatusBar;
+  mountCommandRow: typeof import("@/test/dock").mountCommandRow;
   useStore: typeof import("@/store").useStore;
   load: MockInstance<typeof import("@/api/client").api.annotate.load>;
   save: MockInstance<typeof import("@/api/client").api.annotate.save>;
@@ -95,6 +97,8 @@ async function loadPage(): Promise<Page> {
     inference,
     { metaApi },
     { sessionsApi },
+    { StatusBar },
+    { mountCommandRow },
   ] = await Promise.all([
     import("@/ProjectShell"),
     import("@/components/Notifications"),
@@ -106,6 +110,8 @@ async function loadPage(): Promise<Page> {
     import("@/api/inference"),
     import("@/api/meta"),
     import("@/api/sessions"),
+    import("@/components/StatusBar"),
+    import("@/test/dock"),
   ]);
   const load = answerAnnotateMount();
   const save = vi.spyOn(api.annotate, "save").mockResolvedValue(landed.box);
@@ -118,7 +124,18 @@ async function loadPage(): Promise<Page> {
   vi.spyOn(metaApi, "reports").mockImplementation(pending);
   vi.spyOn(metaApi, "retrospectives").mockImplementation(pending);
   vi.spyOn(sessionsApi, "load").mockImplementation(pending);
-  return { ProjectShell, NotificationsPane, useStore, load, save, proposals, select, nav };
+  return {
+    ProjectShell,
+    NotificationsPane,
+    StatusBar,
+    mountCommandRow,
+    useStore,
+    load,
+    save,
+    proposals,
+    select,
+    nav,
+  };
 }
 
 /** The last socket the page opened for `panel`'s events. */
@@ -156,7 +173,8 @@ const notices = () => page.useStore.getState().notifications.filter((e) => e.kin
  *  produced capture by default, the Annotate tab active, and wait for the labels of the image in
  *  view to load. */
 async function mountOnCapture(project = TEST_PROJECT, selection = RAW_SELECTION) {
-  const { ProjectShell, NotificationsPane, useStore, load } = page;
+  const { ProjectShell, NotificationsPane, StatusBar, mountCommandRow, useStore, load } = page;
+  mountCommandRow();
   useStore.getState().setUser("grower");
   useStore.setState((s) => ({
     openProject: project,
@@ -165,6 +183,7 @@ async function mountOnCapture(project = TEST_PROJECT, selection = RAW_SELECTION)
   render(
     <>
       <ProjectShell />
+      <StatusBar />
       <NotificationsPane />
     </>,
   );
@@ -282,8 +301,8 @@ const imageTime = () => screen.queryByText(/^Image time: /);
 /** The toolbar's Save control, under whichever label it shows. */
 const saveControl = () => screen.getByRole("button", { name: /^(Save|Saved|Saving)$/ });
 
-/** The toolbar's subject control, which names the active subject and counts its shapes. */
-const subjectControl = () => screen.getByRole("button", { expanded: false, name: /\(\d+\)$/ });
+/** The Subjects pane's row of the active subject, which names it and counts its shapes. */
+const subjectControl = () => document.getElementById(SUBJECT_CONTROL_ID);
 
 /** The image stepper's readout of where the image in view stands among the capture's images. */
 const imagePosition = () => screen.getByRole("textbox", { name: "Image position" });
@@ -745,16 +764,14 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
     return subject;
   }
 
-  it("counts none of the image left's shapes on the subject control while its leaving save is held", async () => {
+  it("counts none of the image left's shapes on the Subjects pane's subject while its leaving save is held", async () => {
     const subject = await stepWithLeavingSaveHeld();
 
-    expect(subjectControl()).toHaveTextContent(`${subject}(0)`);
+    expect(subjectControl()).toHaveAccessibleName(`${subject}, 0 on this image`);
   });
 
-  it("lists none of the image left's ratings in the subject menu while its leaving save is held", async () => {
+  it("lists none of the image left's ratings in the Subjects pane while its leaving save is held", async () => {
     await stepWithLeavingSaveHeld(true);
-
-    fireEvent.click(subjectControl());
 
     expect(screen.getByTestId("subject-attributes")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove this rating" })).toBeNull();
@@ -967,12 +984,11 @@ describe("ProjectShell a move to another image over unsaved edits", () => {
 });
 
 describe("ProjectShell a move to another image from a clean canvas", () => {
-  it("adds no rating from the subject menu before the next image's labels land", async () => {
+  it("adds no rating from the Subjects pane before the next image's labels land", async () => {
     await mountOnCapture();
     holdNextLoad();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     await settle();
-    fireEvent.click(subjectControl());
 
     fireEvent.click(screen.getByRole("button", { name: "Add rating" }));
     await settle();
@@ -1163,9 +1179,8 @@ describe("ProjectShell an Edit's save landing after a return to the Annotate tab
     within(screen.getByRole("group", { name: "Tool" })).getByRole("button", { pressed: true })
       .textContent;
 
-  /** The subject the toolbar names as active, without its count. */
-  const toolbarSubject = () =>
-    document.getElementById(SUBJECT_CONTROL_ID)?.textContent?.replace(/\(\d+\)$/, "");
+  /** The subject the Subjects pane names as active, with its count. */
+  const toolbarSubject = () => subjectControl()?.getAttribute("aria-label");
 
   /** The edited proposal as `served` holds it. */
   const editedIn = (served: ServedProposals) => {
@@ -1337,6 +1352,7 @@ describe("ProjectShell the image in view told to the backend", () => {
     page.useStore.getState().setUser("grower");
     page.useStore.setState((s) => ({ gui: { ...s.gui, active_tab: "annotate" } }));
     try {
+      page.mountCommandRow();
       render(<page.ProjectShell />);
       fireEvent.click(await screen.findByText(valley.record.display_name));
 

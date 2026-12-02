@@ -4,10 +4,10 @@ import type { CanvasSlice } from "@/store/slices/canvas";
 import type { GuiSlice } from "@/store/slices/gui";
 import type { JobListingsSlice } from "@/store/slices/jobListings";
 import type { NotificationsSlice } from "@/store/slices/notifications";
+import type { PanesSlice } from "@/store/slices/panes";
 import type { PendingTerminalMessageSlice } from "@/store/slices/pendingTerminalMessage";
 import type { ProjectOpenSlice } from "@/store/slices/projectOpen";
 import type { RegistryStatusSlice } from "@/store/slices/registryStatus";
-import type { TerminalOpenSlice } from "@/store/slices/terminalOpen";
 import type { UserSlice } from "@/store/slices/user";
 
 /**
@@ -23,7 +23,7 @@ export interface AppState
     RegistryStatusSlice,
     AgentActivitySlice,
     NotificationsSlice,
-    TerminalOpenSlice,
+    PanesSlice,
     PendingTerminalMessageSlice,
     UserSlice,
     ProjectOpenSlice,

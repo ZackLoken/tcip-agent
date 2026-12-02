@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import { CommandButton } from "@/components/MenuButton";
+
 /** An attribute's values as chips, each with a remove control when `onRemove` is given. */
 export function ValueChips({
   values,
@@ -72,14 +74,13 @@ export function AddValue({ attr, onAdd }: { attr: string; onAdd: (value: string)
               if (e.key === "Escape") setOpen(false);
             }}
           />
-          <button
-            type="button"
+          <CommandButton
             className="tcip-btn text-[13px]"
-            disabled={!draft.trim()}
+            disabledReason={draft.trim() ? null : "Type a value to add"}
             onClick={commit}
           >
             Add
-          </button>
+          </CommandButton>
         </span>
       )}
     </>

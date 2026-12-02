@@ -1,6 +1,10 @@
 import { useState } from "react";
 
+import { CommandButton } from "@/components/MenuButton";
 import { useStore } from "@/store";
+
+/** Why Find and Propose cannot run while a prompt is in flight. */
+const SENDING = "A prompt is being sent";
 
 /** The engine prompt control: one toggle holding each placed point and drawn box as a prompt
  *  for the segmenter, a phrase whose Find asks the detector for boxes to hold beside them, and
@@ -71,18 +75,29 @@ export function EnginePrompt({
               value={phrase}
               onChange={(e) => setPhrase(e.target.value)}
             />
-            <button type="submit" className="tcip-btn h-7" disabled={!canFind}>
+            <CommandButton
+              className="tcip-btn h-7"
+              disabledReason={
+                proposing ? SENDING : phrase.trim() === "" ? "Type a phrase to find" : null
+              }
+              onClick={() => onPhrase(phrase.trim())}
+            >
               Find
-            </button>
+            </CommandButton>
           </form>
-          <button
-            type="button"
+          <CommandButton
             className="tcip-btn-primary h-7"
-            disabled={proposing || held === 0}
+            disabledReason={
+              proposing
+                ? SENDING
+                : held === 0
+                  ? "Click objects or draw boxes around them to hold prompts first"
+                  : null
+            }
             onClick={onPropose}
           >
             {held > 0 ? `Propose ${held}` : "Propose"}
-          </button>
+          </CommandButton>
         </>
       )}
     </div>

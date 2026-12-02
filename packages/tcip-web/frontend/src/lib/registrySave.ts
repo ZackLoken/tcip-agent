@@ -16,8 +16,9 @@ export const refusedRegistryKey = (
   datasetRoot: string,
 ): string => `registry:${control}:${datasetRoot}`;
 
-/** The id of the Annotate toolbar's subject control, where focus returns once a refused new
- *  subject is dismissed. */
+/** The id of the Annotate Subjects pane's control focus returns to once a refused new subject is
+ *  dismissed: the active subject's row, New subject while none is active, and the pane's title
+ *  while the pane is collapsed. */
 export const SUBJECT_CONTROL_ID = "annotate-subject-control";
 
 /** Hold the subject registry the load answer `loaded` found: a stored one's subjects at its

@@ -29,7 +29,7 @@ const MOUSE: Shortcut[] = [
   { key: "Middle-click + drag", desc: "Pan" },
   {
     key: "Drag",
-    desc: "Draw a box (box mode), anywhere, over another box too; it takes the toolbar's active value and stays selected",
+    desc: "Draw a box (box mode), anywhere, over another box too; it takes the Subjects pane's active value and stays selected",
   },
   { key: "Click a box", desc: "Select it (box mode); click empty canvas to clear the selection" },
   {

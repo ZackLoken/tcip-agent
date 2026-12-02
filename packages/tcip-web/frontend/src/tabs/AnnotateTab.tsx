@@ -26,8 +26,10 @@ import { PointOverlay } from "@/components/annotate/PointOverlay";
 import { ProposalShapes } from "@/components/annotate/ProposalShapes";
 import { ReviewStrip } from "@/components/annotate/ReviewStrip";
 import { SnapIndicator } from "@/components/annotate/SnapIndicator";
+import { SubjectsPane } from "@/components/annotate/SubjectsPane";
 import { AnnotateToolbar } from "@/components/AnnotateToolbar";
 import { CanvasStage } from "@/components/Canvas/CanvasStage";
+import { InCommandRow } from "@/components/Dock";
 import { NotificationItem } from "@/components/Notifications";
 import { TabHeading } from "@/components/TabHeading";
 import { useBandSelection } from "@/hooks/useBandSelection";
@@ -98,7 +100,7 @@ import {
 } from "@/lib/symbology";
 import { tell } from "@/lib/tell";
 import { nextMode } from "@/lib/toolMode";
-import { fitView, type HostSize, zoomToRect } from "@/lib/viewGeometry";
+import { zoomToRect } from "@/lib/viewGeometry";
 import { useStore } from "@/store";
 import { declaredClient, UNDECLARED_ACTOR } from "@/store/slices/agentActivity";
 import {
@@ -270,8 +272,9 @@ export function AnnotateTab() {
   usePrefetchAdjacentImages(displayPixels, composite.bands, composite.stretch);
 
   const [baseFacts, setBaseFacts] = useState<LoadedImage | null>(null);
-  // The stage's own measurement of the canvas host; null while it has at most one pixel on a side.
-  const [host, setHost] = useState<HostSize | null>(null);
+  const host = useStore((s) => s.canvasHost);
+  const setHost = useStore((s) => s.setCanvasHost);
+  useEffect(() => () => setHost(null), [setHost]);
   const regions = useRegionServes({
     imagePath: inView ? imgPath : null,
     imgW,
@@ -282,25 +285,6 @@ export function AnnotateTab() {
     baseFacts,
     composite,
   });
-
-  function viewportRect(): [number, number, number, number] | null {
-    if (!host) return null;
-    const vp = computeViewport(view, host, imgW, imgH);
-    return vp ? [vp.x, vp.y, vp.w, vp.h] : null;
-  }
-  // Fit is offered only while the view holds less than the whole image.
-  const viewRect = viewportRect();
-  const viewIsRegion =
-    !!viewRect &&
-    (viewRect[0] > 0 ||
-      viewRect[1] > 0 ||
-      viewRect[0] + viewRect[2] < imgW ||
-      viewRect[1] + viewRect[3] < imgH);
-
-  function fit() {
-    if (!host || imgW <= 0 || imgH <= 0) return;
-    setView(fitView(host, imgW, imgH));
-  }
 
   // ── Proposals: the selected bucket's and every staging of the image, paired and decided
   // server-side, each carrying its bucket ──
@@ -1885,24 +1869,28 @@ export function AnnotateTab() {
   if (!imgPath || !currentImageName) {
     return (
       <div className="flex-1 flex flex-col min-h-0">
-        <AnnotateToolbar
-          onSave={() => void save()}
-          onCancelSave={cancelSave}
-          saveDisabled={saveDisabled}
-          dirty={canvas.dirty}
-          bandChoice={bandChoice}
-          subjectState={null}
-          onComplete={(next) => void markComplete(next)}
-          proposing={proposing}
-          onPhrase={(phrase) => void findByPhrase(phrase)}
-          onPropose={proposeHeld}
-          view={shown}
-          onView={setShown}
-          predictionsAvailable={!!bucket}
-          focused={null}
-        />
-        <div className="flex-1 flex items-center justify-center bg-tcip-canvas px-4">
+        <InCommandRow>
+          <AnnotateToolbar
+            onSave={() => void save()}
+            onCancelSave={cancelSave}
+            saveDisabled={saveDisabled}
+            dirty={canvas.dirty}
+            bandChoice={bandChoice}
+            subjectState={null}
+            onComplete={(next) => void markComplete(next)}
+            proposing={proposing}
+            onPhrase={(phrase) => void findByPhrase(phrase)}
+            onPropose={proposeHeld}
+            view={shown}
+            onView={setShown}
+            predictionsAvailable={!!bucket}
+          />
+        </InCommandRow>
+        <div className="relative flex-1 flex items-center justify-center bg-tcip-canvas px-4">
           <p className="text-tcip-muted">No image. Choose a date with images.</p>
+          <div className="pointer-events-none absolute top-3 bottom-3 left-3 z-10 flex flex-col items-start">
+            <SubjectsPane focused={null} />
+          </div>
         </div>
       </div>
     );
@@ -1921,54 +1909,55 @@ export function AnnotateTab() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <TabHeading tab="annotate" />
-      <AnnotateToolbar
-        onSave={() => void save()}
-        onCancelSave={cancelSave}
-        saveDisabled={saveDisabled}
-        dirty={canvas.dirty}
-        bandChoice={bandChoice}
-        subjectState={subjectState}
-        onComplete={(next) => void markComplete(next)}
-        proposing={proposing}
-        onPhrase={(phrase) => void findByPhrase(phrase)}
-        onPropose={proposeHeld}
-        view={shown}
-        onView={setShown}
-        predictionsAvailable={!!bucket}
-        focused={focused}
-      />
-      <ReviewStrip
-        reviewing={reviewing}
-        operatingPoint={operatingPoint}
-        filters={filters}
-        onFilters={setFilters}
-        scope={scope}
-        onScope={setScope}
-        canAccept={acceptTarget !== null}
-        canReject={rejectTarget !== null}
-        flagRefusal={labelsReason}
-        scopeCounts={{
-          all: kept.length,
-          unreviewed: unreviewedKept.length,
-          flagged: scopedOrder(kept, "flagged").length,
-        }}
-        flagCount={openFlags.length}
-        flags={focused ? focused.flags : imageFlags(onPage.flags)}
-        flagsOpen={flagsOpen}
-        onFlagsOpen={setFlagsOpen}
-        onFlag={raiseFlag}
-        onResolve={resolveFlag}
-        focused={focused}
-        position={position}
-        total={order.length}
-        onStep={stepItem}
-        onJump={jumpToItem}
-        onAccept={() => void decide("accept")}
-        acceptAllCount={drawnProposals.length}
-        onAcceptAll={() => void acceptAll()}
-        onEdit={() => void edit()}
-        onReject={() => void decide("reject")}
-      />
+      <InCommandRow>
+        <AnnotateToolbar
+          onSave={() => void save()}
+          onCancelSave={cancelSave}
+          saveDisabled={saveDisabled}
+          dirty={canvas.dirty}
+          bandChoice={bandChoice}
+          subjectState={subjectState}
+          onComplete={(next) => void markComplete(next)}
+          proposing={proposing}
+          onPhrase={(phrase) => void findByPhrase(phrase)}
+          onPropose={proposeHeld}
+          view={shown}
+          onView={setShown}
+          predictionsAvailable={!!bucket}
+        />
+        <ReviewStrip
+          reviewing={reviewing}
+          operatingPoint={operatingPoint}
+          filters={filters}
+          onFilters={setFilters}
+          scope={scope}
+          onScope={setScope}
+          canAccept={acceptTarget !== null}
+          canReject={rejectTarget !== null}
+          flagRefusal={labelsReason}
+          scopeCounts={{
+            all: kept.length,
+            unreviewed: unreviewedKept.length,
+            flagged: scopedOrder(kept, "flagged").length,
+          }}
+          flagCount={openFlags.length}
+          flags={focused ? focused.flags : imageFlags(onPage.flags)}
+          flagsOpen={flagsOpen}
+          onFlagsOpen={setFlagsOpen}
+          onFlag={raiseFlag}
+          onResolve={resolveFlag}
+          focused={focused}
+          position={position}
+          total={order.length}
+          onStep={stepItem}
+          onJump={jumpToItem}
+          onAccept={() => void decide("accept")}
+          acceptAllCount={drawnProposals.length}
+          onAcceptAll={() => void acceptAll()}
+          onEdit={() => void edit()}
+          onReject={() => void decide("reject")}
+        />
+      </InCommandRow>
       <div className="flex-1 flex min-h-0">
         <div
           ref={canvasColumnRef}
@@ -2070,35 +2059,28 @@ export function AnnotateTab() {
             <FlagMarks places={flagMarks} size={widths.labelSize} />
           </CanvasStage>
 
-          {/* Below the toolbar's menus, which drop over the canvas. */}
-          <div className="absolute top-12 left-3 right-3 z-10 flex flex-col gap-1 rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
-            <NotificationItem
-              placement="in place"
-              entryKey={refusedRegistryKey("new subject", dataset?.dataset_root ?? "")}
-              afterDismiss={() => document.getElementById(SUBJECT_CONTROL_ID)?.focus()}
-            />
-            {CANVAS_SLOTS.map((slot) => (
+          {/* Below the toolbar's menus, which drop over the canvas, and above the Legend pill:
+            the canvas's entries, then the Subjects pane, which scrolls inside what is left. DOM
+            order follows the reading order, top-left before the Legend at bottom-left. */}
+          <div className="pointer-events-none absolute top-3 right-3 bottom-14 left-3 z-10 flex flex-col items-start gap-2">
+            <div className="pointer-events-auto flex flex-col gap-1 self-stretch rounded-md border border-tcip-border bg-tcip-panel/95 px-3 py-1.5 empty:hidden">
               <NotificationItem
-                key={slot}
                 placement="in place"
-                entryKey={canvasKey(slot, imgPath)}
-                afterDismiss={() => canvasColumnRef.current?.focus()}
-                action={slot === "reload" ? { label: "Reload", run: requestReload } : undefined}
+                entryKey={refusedRegistryKey("new subject", dataset?.dataset_root ?? "")}
+                afterDismiss={() => document.getElementById(SUBJECT_CONTROL_ID)?.focus()}
               />
-            ))}
+              {CANVAS_SLOTS.map((slot) => (
+                <NotificationItem
+                  key={slot}
+                  placement="in place"
+                  entryKey={canvasKey(slot, imgPath)}
+                  afterDismiss={() => canvasColumnRef.current?.focus()}
+                  action={slot === "reload" ? { label: "Reload", run: requestReload } : undefined}
+                />
+              ))}
+            </div>
+            <SubjectsPane focused={focused} />
           </div>
-
-          {/* Floating canvas chrome, DOM order following the reading order (top-left, top-right,
-            bottom-left, bottom-right) so tab order matches what a sighted user reads first. */}
-          <button
-            type="button"
-            onClick={fit}
-            disabled={!viewIsRegion}
-            title="Fit the whole image"
-            className="absolute top-3 left-3 z-20 rounded-full border border-tcip-border bg-tcip-panel/90 px-2.5 py-1 text-tcip-muted backdrop-blur-sm hover:border-tcip-border-hover hover:text-tcip-fg disabled:opacity-40 disabled:hover:border-tcip-border disabled:hover:text-tcip-muted"
-          >
-            Fit
-          </button>
 
           <AnnotateLegend reviewing={reviewing} />
         </div>

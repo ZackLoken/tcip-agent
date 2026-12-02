@@ -100,6 +100,7 @@ const initialStoreState = useStore.getState();
 beforeEach(() => {
   measureWindow();
   useStore.setState(initialStoreState, true);
+  useStore.getState().resetDockLayout();
   useStore.getState().setUser("grower");
   vi.mocked(api.projects.list).mockResolvedValue(PROJECT_FIXTURES.picker);
   vi.mocked(trainingApi.listRuns).mockReset().mockResolvedValue({ runs: [], sweeps: [] });
@@ -251,9 +252,14 @@ describe("App notifications area", () => {
     expect(screen.getByText(/Nothing to report/)).toBeVisible();
     await waitFor(() => expect(heading).toHaveFocus());
 
+    // Docked beside the work area, the area stays open on Escape; its strip's tab minimizes it.
     fireEvent.keyDown(heading, { key: "Escape" });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const strip = screen.getByRole("tab", { name: "Notifications" });
+    strip.focus();
+    fireEvent.click(strip);
     expect(button).toHaveAttribute("aria-expanded", "false");
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Notifications" })).toHaveFocus());
+    expect(strip).toHaveFocus();
     expect(screen.getByText("Open a project")).toBeInTheDocument();
   });
 
@@ -279,7 +285,7 @@ describe("App notifications area", () => {
     expect(screen.getByRole("button", { name: /a problem is ongoing/ })).toBeInTheDocument();
   });
 
-  it("opens and closes over the project shell without remounting it", async () => {
+  it("opens and minimizes beside the project shell without remounting it", async () => {
     render(<App />);
     await screen.findByRole("tablist");
     const button = screen.getByRole("button", { name: "Notifications" });

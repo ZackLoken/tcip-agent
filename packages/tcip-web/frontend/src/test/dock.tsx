@@ -1,8 +1,9 @@
 import { screen } from "@testing-library/react";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 import { Dock } from "@/components/Dock";
-import { defaultDockModel, toggleNotifications } from "@/lib/dock";
+import { defaultDockModel, NOTIFICATIONS, openPane } from "@/lib/dock";
+import { useStore } from "@/store";
 
 const WINDOW_RECT = {
   x: 0,
@@ -29,10 +30,24 @@ export const PANE_FOCUS = {
   panel: () => screen.findByRole("tabpanel", { name: "Notifications" }),
 };
 
-/** The docking layout with the notifications pane open over an empty work area, its model made
- *  by the layout's own default and toggle. Needs `measureWindow` first. */
+/** The docking layout with the notifications pane open beside an empty work area, its model made
+ *  by the layout's own default and open command. Needs `measureWindow` first. */
 export function dockWithNotificationsOpen() {
   const model = defaultDockModel();
-  toggleNotifications(model);
+  openPane(model, NOTIFICATIONS);
   return <Dock model={model} work={null} />;
+}
+
+/** Put the command row the window draws above the dock into the document for the running test,
+ *  where a tab rendered without the window draws its toolbars; removed when the test finishes. */
+export function mountCommandRow(): HTMLElement {
+  const row = document.createElement("div");
+  row.setAttribute("role", "toolbar");
+  document.body.appendChild(row);
+  useStore.getState().setCommandRow(row);
+  onTestFinished(() => {
+    useStore.getState().setCommandRow(null);
+    row.remove();
+  });
+  return row;
 }

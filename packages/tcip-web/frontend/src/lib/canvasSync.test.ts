@@ -610,7 +610,7 @@ describe("buildAnnotateShapes", () => {
     const served = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
     const [subject] = Object.keys(served);
     const [[attribute, def]] = Object.entries(SERVED_ATTRIBUTES);
-    // The registry grown to a third value, as adding a value in the subject menu grows it.
+    // The registry grown to a third value, as adding a value in the Subjects pane grows it.
     const third = `${def.values.at(-1)} later`;
     const registry = {
       [subject]: {

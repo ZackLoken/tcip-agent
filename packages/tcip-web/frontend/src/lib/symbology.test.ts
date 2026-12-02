@@ -96,12 +96,10 @@ describe("line widths scale with zoom", () => {
   });
 });
 
-/** The registry the load route served, one subject declaring one attribute, and a registry of two
- *  subjects declaring none. */
+/** The registry the load route served, one subject declaring one attribute. */
 const SERVED = storedOf(LABEL_ANSWERS.registry_loaded).subjects;
 const [SERVED_SUBJECT] = Object.keys(SERVED);
 const [[ATTRIBUTE, { values: VALUES }]] = Object.entries(SERVED_ATTRIBUTES);
-const PLAIN = { fruit: { description: "one fruit" }, leaf: { description: "one leaf" } };
 
 describe("an annotation colored by its attribute value", () => {
   const shape = (attributes: Record<string, string>) => ({ subject: SERVED_SUBJECT, attributes });
@@ -181,54 +179,27 @@ describe("value colors stay apart from the match colors", () => {
       expect(BESIDE_A_MATCH).not.toContain(color);
     }
   });
-
-  it("lists no two legend rows in one color, nor beside a match color, with staged sets drawn", () => {
-    const { registry } = grown(3);
-    const rows = legendRows(registry, true, "attribute").filter((r) => r.color !== "currentColor");
-    const colors = rows.map((r) => r.color);
-    expect(new Set(colors).size).toBe(colors.length);
-    const valueRows = rows.filter((r) => r.text.startsWith(`${ATTRIBUTE}:`));
-    for (const row of valueRows) expect(BESIDE_A_MATCH).not.toContain(row.color);
-  });
 });
 
 describe("the legend is drawn from the constants", () => {
-  it("lists each value of the attribute colored by and its unset color, and no row for its subject", () => {
-    const rows = legendRows(SERVED, false, "attribute");
-    expect(rows.slice(0, VALUES.length + 1).map((r) => [r.text, r.color])).toEqual([
-      ...VALUES.map((value, i) => [`${ATTRIBUTE}: ${value}`, SUBJECT_COLORS[i]]),
-      [`${ATTRIBUTE}: unset`, UNSET_VALUE_COLOR],
-    ]);
-    expect(rows.some((r) => r.subject === SERVED_SUBJECT)).toBe(false);
-    expect(legendRows(SERVED, false, "subject")[0]).toMatchObject({ subject: SERVED_SUBJECT });
+  const STYLE_ROWS = [
+    ["solid", false, "currentColor", "Solid: confirmed"],
+    ["dotted", false, "currentColor", "Dotted: proposed"],
+    ["solid", true, "currentColor", "Halo: selected"],
+  ];
+  const styleRows = (rows: ReturnType<typeof legendRows>) =>
+    rows.map((r) => [r.style, !!r.halo, r.color, r.text]);
+
+  it("lists the line styles and the halo alone when no proposal is drawn", () => {
+    expect(styleRows(legendRows(false))).toEqual(STYLE_ROWS);
   });
 
-  it("keeps the match types beside the values while reviewing, as proposals draw in them", () => {
-    const rows = legendRows(SERVED, true, "attribute");
-    expect(rows.map((r) => r.text)).toEqual(
-      expect.arrayContaining([`${ATTRIBUTE}: ${VALUES[0]}`, ...Object.values(MATCH_WORDS)]),
-    );
-  });
-
-  it("lists the subjects when not reviewing, then the line styles and the halo", () => {
-    const rows = legendRows(PLAIN, false, "attribute");
-    expect(rows.slice(0, 2).map((r) => [r.text, r.color, r.subject])).toEqual([
-      ["fruit", subjectColor("fruit"), "fruit"],
-      ["leaf", subjectColor("leaf"), "leaf"],
-    ]);
-    expect(rows.slice(2).map((r) => [r.style, !!r.halo, r.color, r.text])).toEqual([
-      ["solid", false, "currentColor", "Solid: confirmed"],
-      ["dotted", false, "currentColor", "Dotted: proposed"],
-      ["solid", true, "currentColor", "Halo: selected"],
-    ]);
-  });
-
-  it("lists every match type in its color while reviewing, naming no subject", () => {
-    const rows = legendRows({ fruit: PLAIN.fruit }, true, "attribute");
+  it("lists every match type in its color while reviewing, then the line styles and the halo", () => {
+    const rows = legendRows(true);
     expect(rows.slice(0, MATCH_TYPES.length).map((r) => [r.text, r.color])).toEqual(
       MATCH_TYPES.map((m) => [MATCH_WORDS[m], MATCH_COLORS[m]]),
     );
-    expect(rows.every((r) => r.subject === undefined)).toBe(true);
+    expect(styleRows(rows.slice(MATCH_TYPES.length))).toEqual(STYLE_ROWS);
   });
 
   it("names each match type by what each side holds, never by a verdict on the labels", () => {
