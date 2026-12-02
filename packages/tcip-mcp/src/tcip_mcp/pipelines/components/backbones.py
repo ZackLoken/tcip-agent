@@ -35,6 +35,7 @@ from typing import Any, cast
 
 import torch
 import torch.nn as nn
+from torch.nn.modules.batchnorm import _NormBase
 
 logger = logging.getLogger(__name__)
 
@@ -95,24 +96,29 @@ class BackboneWrapper(nn.Module):
         """Freeze the stem and the first *stage* returned stages, their weights and statistics.
 
         ``stage=0`` freezes nothing; ``stage >= self.num_stages`` freezes the entire backbone.
-        A backbone that names the layers it returns in forward order (a ``return_layers``
-        mapping, as timm's ``features_only`` models and torchvision's ``IntermediateLayerGetter``
-        carry) freezes every child up to and including the ``stage``-th returned one, so the
-        stem and any layer before a returned stage are frozen with it. Any other backbone freezes
-        ``stage / num_stages`` of its children, or of a sole ``ModuleList``'s entries.
+        A backbone that names the stages it returns (timm's ``feature_info``, or the
+        ``return_layers`` of torchvision's ``IntermediateLayerGetter``) freezes every module that
+        runs before the ``stage``-th returned stage and that stage itself, the stem and any layer
+        between two returned stages among them, with the parameters a containing module owns
+        directly (a token or a position embedding). A returned stage is located by its module
+        name, as the backbone spells it or beneath the module wrapping it, and a name no module
+        carries raises ``ValueError``. Any other backbone freezes ``stage / num_stages`` of its
+        children, or of a sole ``ModuleList``'s entries.
 
-        A frozen layer's parameters stop taking gradients, and each module under it that directly
-        owns a buffer is held in evaluation mode, itself alone, through this call and every later
-        ``train()``, so its running statistics stay as they were; every other frozen module,
-        dropout and drop-path among them, keeps the mode ``train()`` gives it. The layers a
-        previous call froze are released.
+        A frozen layer's parameters stop taking gradients, and each frozen normalization layer
+        that tracks running statistics (batch norm, instance norm and their subclasses) is held
+        in evaluation mode, itself alone, through this call and every later ``train()``, so those
+        statistics stay as they were; every other frozen module, dropout and drop-path among
+        them, keeps the mode ``train()`` gives it. The layers a previous call froze are released.
         """
         if stage <= 0:
             frozen: list[nn.Module] = []
         elif stage >= self.num_stages:
-            frozen = [self.model]
-        elif hasattr(self.model, "return_layers"):
-            frozen = _returned_stage_modules(self.model, stage)
+            frozen = list(self.model.modules())
+        elif hasattr(self.model, "feature_info") or hasattr(
+            self.model, "return_layers"
+        ):
+            frozen = _modules_through_returned_stage(self.model, stage)
         else:
             frozen = _sequential_fraction_modules(
                 self.model, stage, self.num_stages
@@ -120,21 +126,19 @@ class BackboneWrapper(nn.Module):
         for p in self.model.parameters():
             p.requires_grad = True
         for module in frozen:
-            for p in module.parameters():
+            for p in module.parameters(recurse=False):
                 p.requires_grad = False
-        held = {
-            id(sub): sub
+        self._held = [
+            module
             for module in frozen
-            for sub in module.modules()
-            if next(sub.buffers(recurse=False), None) is not None
-        }
-        self._held = list(held.values())
+            if isinstance(module, _NormBase) and module.track_running_stats
+        ]
         self.train(self.training)
 
     def train(self, mode: bool = True) -> BackboneWrapper:
-        """Set the training mode as ``nn.Module.train`` does, the frozen buffer owners held in eval.
+        """Set the training mode as ``nn.Module.train`` does, the held layers kept in eval.
 
-        Each held module alone is set to evaluation mode; the modules beneath it keep ``mode``.
+        Each held layer alone is set to evaluation mode; the modules beneath it keep ``mode``.
         Returns this wrapper.
         """
         super().train(mode)
@@ -143,20 +147,52 @@ class BackboneWrapper(nn.Module):
         return self
 
 
-def _returned_stage_modules(model: nn.Module, stage: int) -> list[nn.Module]:
-    """Return the children of ``model`` up to and including its ``stage``-th returned one.
+def _returned_stage_names(model: nn.Module) -> list[str]:
+    """Return the module names ``model`` says it returns the outputs of."""
+    # feature_info and return_layers are runtime attributes nn.Module's stub cannot see.
+    info = getattr(model, "feature_info", None)
+    if info is not None:
+        return list(cast(Any, info).module_name())
+    return list(cast(Any, model).return_layers)
 
-    ``model.return_layers`` names the children whose outputs the model returns; the children are
-    taken in forward order, which is the order they are registered in, so the stem and any layer
-    between two returned stages come with the stage that follows them.
+
+def _position_of(name: str, position: dict[str, int]) -> int:
+    """Return the position in ``position`` of the module a stage's ``name`` refers to.
+
+    A module is found by its name, or by the name with its dots written as underscores (timm's
+    flattened containers), exactly or as the end of one longer name (a wrapped model's own). A
+    name matching no module, or several, raises ``ValueError``.
     """
-    # return_layers is a runtime attribute of the feature extractors nn.Module's stub cannot see.
-    returned = cast(Any, model).return_layers
-    children = list(model.named_children())
-    last = [i for i, (name, _) in enumerate(children) if name in returned][
-        stage - 1
+    for spelling in (name, name.replace(".", "_")):
+        if spelling in position:
+            return position[spelling]
+        ends = [n for n in position if n.endswith(f".{spelling}")]
+        if len(ends) == 1:
+            return position[ends[0]]
+    raise ValueError(
+        f"no one module of the backbone is named {name!r}, a stage it returns"
+    )
+
+
+def _modules_through_returned_stage(
+    model: nn.Module, stage: int
+) -> list[nn.Module]:
+    """Return every module of ``model`` registered up to the end of its ``stage``-th returned stage.
+
+    Modules are taken in registration order, which is the order they run in, from the model's
+    own first module through the last module of the stage; the stages are ordered by that
+    position. The modules containing the stage are among them.
+    """
+    modules = list(model.named_modules())
+    position = {name: i for i, (name, _) in enumerate(modules)}
+    at = sorted(
+        _position_of(n, position) for n in _returned_stage_names(model)
+    )
+    target = modules[at[stage - 1]][1]
+    return [
+        m
+        for _, m in modules[: at[stage - 1] + sum(1 for _ in target.modules())]
     ]
-    return [module for _, module in children[: last + 1]]
 
 
 def _sequential_fraction_modules(
@@ -164,7 +200,7 @@ def _sequential_fraction_modules(
     freeze_to: int,
     total: int,
 ) -> list[nn.Module]:
-    """Return the first *freeze_to/total* of the model's named children.
+    """Return the modules under the first *freeze_to/total* of the model's named children.
 
     A model whose sole child is a ``ModuleList`` is read one level down, at the list's entries.
     """
@@ -174,4 +210,4 @@ def _sequential_fraction_modules(
     if not children:
         children = list(model.named_modules())
     n_freeze = len(children) * freeze_to // total
-    return [module for _, module in children[:n_freeze]]
+    return [sub for _, child in children[:n_freeze] for sub in child.modules()]

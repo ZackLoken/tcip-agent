@@ -335,6 +335,22 @@ def timm_backbone(
     return BackboneWrapper(m, m.feature_info.channels())
 
 
+def intermediate_backbone() -> BackboneWrapper:
+    """Wrap torchvision's untrained ResNet-18 as an ``IntermediateLayerGetter``.
+
+    It returns the four stages ``layer1`` to ``layer4``, the stem (``conv1`` and ``bn1``)
+    unreturned.
+    """
+    from torchvision.models import resnet18
+    from torchvision.models._utils import IntermediateLayerGetter
+
+    stages = {f"layer{i}": str(i - 1) for i in range(1, 5)}
+    return BackboneWrapper(
+        IntermediateLayerGetter(resnet18(weights=None), stages),
+        [64, 128, 256, 512],
+    )
+
+
 def _resnet18(in_chans: int = 3) -> BackboneWrapper:
     return timm_backbone(
         "resnet18", out_indices=(1, 2, 3, 4), in_chans=in_chans
