@@ -17,9 +17,8 @@ import hashlib
 import io
 import math
 import os
+import struct
 from collections import OrderedDict
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
@@ -745,21 +744,43 @@ def _unread(path: Path, cause: str, *, decoder_installed: bool) -> Exception:
     )
 
 
+def _pillow_refusals() -> tuple[type[Exception], ...]:
+    """Return the classes Pillow raises when it will not open or decode a photograph.
+
+    ``Image.open`` raises ``UnidentifiedImageError``, an ``OSError``, for bytes no plugin
+    identifies, ``DecompressionBombError`` for a header stating more than twice
+    ``Image.MAX_IMAGE_PIXELS`` pixels, and a plugin's own ``OSError`` or ``ValueError`` from its
+    header parse. ``ImageFile.load`` raises ``OSError`` for truncated or undecodable data,
+    ``ValueError`` for a tile it cannot place, and a plugin's chunk reader ``SyntaxError``,
+    ``EOFError`` or ``struct.error``.
+    """
+    from PIL import Image
+
+    return (
+        OSError,
+        SyntaxError,
+        ValueError,
+        EOFError,
+        struct.error,
+        Image.DecompressionBombError,
+    )
+
+
 def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:
     """Return the photograph at ``path`` as ``PIL.Image.open`` identifies ``file``, undecoded.
 
-    ``file`` is the photograph's own file or its bytes held in memory. Pillow's own refusal, an
-    ``OSError`` carrying no ``errno``, raises
-    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path``; once
-    identification has failed, a ``path`` whose extension no installed decoder reads is named
-    for that. An ``OSError`` carrying an ``errno`` (the file missing, held or denied) propagates.
+    ``file`` is the photograph's own file or its bytes held in memory. Pillow's own refusal
+    (:func:`_pillow_refusals`) raises
+    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path`` with
+    Pillow's cause; a ``path`` whose extension no installed decoder reads is named for that.
+    An ``OSError`` carrying an ``errno`` (the file missing, held or denied) propagates.
     """
     from PIL import Image, UnidentifiedImageError
 
     try:
         return Image.open(file)
-    except OSError as exc:
-        if exc.errno is not None:
+    except _pillow_refusals() as exc:
+        if isinstance(exc, OSError) and exc.errno is not None:
             raise
         ext = path.suffix.lower()
         if ext not in Image.registered_extensions():
@@ -776,18 +797,17 @@ def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:
         raise _unread(path, cause, decoder_installed=True) from exc
 
 
-@contextmanager
-def _decoding(path: Path) -> Iterator[None]:
-    """Raise a decode of the photograph at ``path`` that Pillow refuses as unreadable.
+def _loaded(path: Path, image: PILImage) -> None:
+    """Decode the pixels of ``image``, the opened photograph at ``path``.
 
-    An ``OSError`` carrying no ``errno`` raised inside becomes
-    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path``; one
-    carrying an ``errno`` propagates.
+    Pillow's own refusal (:func:`_pillow_refusals`) raises
+    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path`` with
+    Pillow's cause; an ``OSError`` carrying an ``errno`` propagates.
     """
     try:
-        yield
-    except OSError as exc:
-        if exc.errno is not None:
+        image.load()
+    except _pillow_refusals() as exc:
+        if isinstance(exc, OSError) and exc.errno is not None:
             raise
         raise _unread(path, str(exc), decoder_installed=True) from exc
 
@@ -1410,10 +1430,8 @@ class SourceHeader:
         self, file: Path | IO[bytes], num_channels: int
     ) -> PhotographicSource:
         """Decode the photograph ``file`` holds at ``num_channels``, keeping its header facts."""
-        with (
-            _opened_photograph(self.path, file) as image,
-            _decoding(self.path),
-        ):
+        with _opened_photograph(self.path, file) as image:
+            _loaded(self.path, image)
             self._photo_read = _photo_facts(image)
             return PhotographicSource(image, num_channels)
 

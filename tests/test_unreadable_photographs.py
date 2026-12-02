@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import io
 import json
+import math
+import struct
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -74,6 +77,43 @@ def _cut(path: Path, fmt: str = "JPEG", mode: str = "RGB") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     whole = _jpeg(SIZE, mode, fmt)
     path.write_bytes(whole[: len(whole) // 2])
+    return path
+
+
+def _png_chunk(kind: bytes, body: bytes) -> bytes:
+    """Return one PNG chunk: its length, ``kind``, ``body`` and their CRC."""
+    crc = zlib.crc32(kind + body)
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+
+def _oversized(path: Path) -> Path:
+    """Write at ``path`` a PNG header stating more pixels than Pillow opens; return ``path``.
+
+    Its square side is the least whose area passes twice ``Image.MAX_IMAGE_PIXELS``, the limit
+    past which ``Image.open`` raises ``DecompressionBombError``; no pixel data follows.
+    """
+    side = math.isqrt(2 * Image.MAX_IMAGE_PIXELS) + 1
+    header = struct.pack(">IIBBBBB", side, side, 8, 0, 0, 0, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"IEND", b"")
+    )
+    return path
+
+
+def _broken_chunk(path: Path) -> Path:
+    """Write at ``path`` a PNG whose second pixel chunk's type is zeroed; return ``path``.
+
+    Its header reads, and Pillow's decode meets the broken chunk once the first is consumed.
+    """
+    whole = bytearray(_jpeg(256, "RGB", "PNG"))
+    second = whole.find(b"IDAT", whole.find(b"IDAT") + 4)
+    assert second > 0, "the frame was written in one pixel chunk"
+    whole[second : second + 4] = bytes(4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(whole))
     return path
 
 
@@ -421,12 +461,58 @@ def test_a_heic_photograph_with_no_decoder_installed_is_refused_saying_so(
 
     manifest = _ingested(project, raw)
 
+    assert _placed(manifest) == {"a.jpg"}
     (refused,) = manifest.refused
     assert refused == {
         "source": str(phone),
         "reason": f"The photograph at {phone} could not be read (no decoder for .heic "
         "files is installed in this environment).",
     }
+
+
+def test_a_photograph_stating_more_pixels_than_pillow_opens_is_refused_and_the_rest_copy(
+    project: Path, tmp_path: Path
+) -> None:
+    """A PNG whose header states more pixels than Pillow opens is named, the files after it copy.
+
+    Its reason is Pillow's own refusal of its open.
+    """
+    raw = tmp_path / "raw"
+    _readable(raw / "a.jpg")
+    huge = _oversized(raw / "huge.png")
+    _readable(raw / "z.jpg")
+    with pytest.raises(Image.DecompressionBombError) as pillow:
+        Image.open(huge)
+
+    manifest = _ingested(project, raw)
+
+    assert _placed(manifest) == {"a.jpg", "z.jpg"}
+    assert manifest.refused == [
+        {
+            "source": str(huge),
+            "reason": f"The photograph at {huge} could not be read ({pillow.value}); "
+            f"{REPLACE}",
+        }
+    ]
+
+
+def test_a_photograph_whose_decode_meets_a_broken_chunk_is_refused_and_the_rest_copy(
+    project: Path, tmp_path: Path
+) -> None:
+    """A PNG whose header reads and whose decode meets a broken chunk is named with its reason."""
+    raw = tmp_path / "raw"
+    _readable(raw / "a.jpg")
+    broken = _broken_chunk(raw / "broken.png")
+
+    manifest = _ingested(project, raw)
+
+    assert _placed(manifest) == {"a.jpg"}
+    (refused,) = manifest.refused
+    assert refused["source"] == str(broken)
+    assert refused["reason"].startswith(
+        f"The photograph at {broken} could not be read (broken PNG file"
+    ), refused
+    assert refused["reason"].endswith(REPLACE), refused
 
 
 # ── inference over a capture ───────────────────────────────────────────
@@ -518,6 +604,22 @@ def test_inference_names_a_photograph_whose_pixels_fail_mid_pass_and_publishes_n
     assert not _published(capture)
 
 
+def test_inference_names_a_photograph_stating_more_pixels_than_pillow_opens(
+    tmp_path: Path, checkpoint: str
+) -> None:
+    """A capture holding a PNG whose header Pillow refuses as too large answers one sentence."""
+    capture = _capture(tmp_path)
+    _readable(capture / "a.jpg")
+    huge = _oversized(capture / "huge.png")
+    with pytest.raises(Image.DecompressionBombError) as pillow:
+        Image.open(huge)
+
+    assert _inferred(tmp_path, checkpoint, capture) == {
+        "error": f"The photograph at {huge} could not be read ({pillow.value}); {REPLACE}"
+    }
+    assert not _published(capture)
+
+
 def test_ingest_and_inference_give_one_reason_for_one_cut_photograph(
     project: Path, tmp_path: Path, checkpoint: str
 ) -> None:
@@ -528,13 +630,13 @@ def test_ingest_and_inference_give_one_reason_for_one_cut_photograph(
     raw = tmp_path / "raw"
     _readable(raw / "a.jpg")
     source = _cut(raw / "b.jpg")
-    (refused,) = _ingested(project, raw).refused
     capture = _capture(tmp_path)
     _readable(capture / "a.jpg")
     met = capture / "b.jpg"
     met.write_bytes(source.read_bytes())
 
     answer = _inferred(tmp_path, checkpoint, capture)
+    (refused,) = _ingested(project, raw).refused
 
     assert refused["reason"].replace(str(source), "<photograph>") == answer[
         "error"
