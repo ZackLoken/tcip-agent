@@ -1,4 +1,4 @@
-import { type Model, RowNode, TabSetNode } from "flexlayout-react";
+import { Actions, type Model, RowNode, TabSetNode } from "flexlayout-react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -82,6 +82,25 @@ describe("the right column", () => {
     expect(column(model)).toEqual([LAYERS, NOTIFICATIONS, HELP]);
     openPane(model, TERMINAL);
     expect(column(model)).toEqual([LAYERS, TERMINAL, NOTIFICATIONS, HELP]);
+  });
+
+  it("gives a pane closed and opened again the share of the column's height it held", () => {
+    const model = defaultDockModel();
+    const opened: PaneId[] = [LAYERS, NOTIFICATIONS, HELP];
+    for (const id of opened) openPane(model, id);
+    const [, side] = model.getRootRow()!.getChildren();
+    model.doAction(Actions.adjustWeights(side.getId(), [60, 10, 30]));
+    const shares = () => {
+      const [, now] = model.getRootRow()!.getChildren();
+      const sets = (now as RowNode).getChildren() as TabSetNode[];
+      const total = sets.reduce((sum, set) => sum + set.getWeight(), 0);
+      return sets.map((set) => set.getWeight() / total);
+    };
+
+    closePane(model, LAYERS);
+    openPane(model, LAYERS);
+    expect(column(model)).toEqual([LAYERS, NOTIFICATIONS, HELP]);
+    shares().forEach((share, i) => expect(share).toBeCloseTo([0.6, 0.1, 0.3][i]));
   });
 
   it("leaves an open pane open when it is opened again, and a closed one closed when closed again", () => {

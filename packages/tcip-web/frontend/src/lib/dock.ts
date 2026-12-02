@@ -6,6 +6,8 @@ import {
   type IJsonTabNode,
   type IJsonTabSetNode,
   Model,
+  type Node,
+  RowNode,
   TabNode,
   TabSetNode,
 } from "flexlayout-react";
@@ -145,9 +147,23 @@ export function openPanes(model: Model): PaneId[] {
   return PANES.filter((id) => paneState(model, id) === "open");
 }
 
+/** The share of the column's height each pane's row held when it was last closed, by model. */
+const closedShares = new WeakMap<Model, Map<PaneId, number>>();
+
+const weightOf = (node: Node): number =>
+  node instanceof TabSetNode || node instanceof RowNode ? node.getWeight() : 0;
+
+/** The column pane `id`'s row stands in beside other rows, or none while it is closed or the
+ *  column's one row. */
+function columnOf(model: Model, id: PaneId): RowNode | null {
+  const column = rowOf(model, id)?.getParent();
+  return column instanceof RowNode && column !== model.getRootRow() ? column : null;
+}
+
 /** Show pane `id` as a row of the right column, in the column's order: above the next open pane,
  *  below the one before it, or, while the column holds none, as the column beside the work area
- *  at its default width. An open pane stays open. */
+ *  at its default width. A pane closed from beside other rows takes back the share of the
+ *  column's height it held, the other rows keeping their proportions. An open pane stays open. */
 export function openPane(model: Model, id: PaneId): void {
   if (paneState(model, id) === "open") return;
   const at = PANES.indexOf(id);
@@ -157,9 +173,28 @@ export function openPane(model: Model, id: PaneId): void {
   const add = (to: string, where: DockLocation) => {
     model.doAction(Actions.addNode(paneTab(id), to, where, -1, true));
   };
-  if (below) add(rowOf(model, below)!.getId(), DockLocation.TOP);
-  else if (above) add(rowOf(model, above)!.getId(), DockLocation.BOTTOM);
-  else {
+  const share = closedShares.get(model)?.get(id);
+  closedShares.get(model)?.delete(id);
+  if (below || above) {
+    // The open rows' heights before the add, which splits a neighbor's; one row alone is the column.
+    const heights = new Map(
+      open.map((other) => [other, open.length > 1 ? rowOf(model, other)!.getWeight() : 1]),
+    );
+    if (below) add(rowOf(model, below)!.getId(), DockLocation.TOP);
+    else add(rowOf(model, above!)!.getId(), DockLocation.BOTTOM);
+    const column = columnOf(model, id);
+    if (share === undefined || !column) return;
+    const others = [...heights.values()].reduce((sum, height) => sum + height, 0);
+    const weights = openPanes(model).map((pane) =>
+      pane === id ? share : (heights.get(pane)! / others) * (1 - share),
+    );
+    model.doAction(
+      Actions.adjustWeights(
+        column.getId(),
+        weights.map((weight) => weight * 100),
+      ),
+    );
+  } else {
     add(WORK_SET, DockLocation.RIGHT);
     const root = model.getRootRow();
     if (!root) return;
@@ -172,10 +207,18 @@ export function openPane(model: Model, id: PaneId): void {
   }
 }
 
-/** Remove pane `id` from the arrangement, its row's height going to the rows beside it; a closed
- *  pane stays closed. */
+/** Remove pane `id` from the arrangement, its row's height going to the rows beside it and its
+ *  share of the column kept for its next opening; a closed pane stays closed. */
 export function closePane(model: Model, id: PaneId): void {
-  if (paneState(model, id) === "open") model.doAction(Actions.deleteTab(id));
+  if (paneState(model, id) !== "open") return;
+  const set = rowOf(model, id);
+  const column = columnOf(model, id);
+  if (set && column) {
+    const total = column.getChildren().reduce((sum, row) => sum + weightOf(row), 0);
+    const shares = closedShares.get(model) ?? new Map<PaneId, number>();
+    closedShares.set(model, shares.set(id, set.getWeight() / total));
+  }
+  model.doAction(Actions.deleteTab(id));
 }
 
 /** Close pane `id` when it is open, and open it otherwise. */
