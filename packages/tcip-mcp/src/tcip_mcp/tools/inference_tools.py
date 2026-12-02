@@ -25,8 +25,11 @@ from tcip_mcp.pipelines.execution import (
     Execution,
     Stated,
 )
-from tcip_mcp.pipelines.image_utils import LogicalImageError
-from tcip_mcp.pipelines.raster_source import RasterIdentity
+from tcip_mcp.pipelines.image_utils import (
+    LogicalImageError,
+    UnreadablePhotographError,
+)
+from tcip_mcp.pipelines.raster_source import RasterIdentity, SourceHeader
 from tcip_mcp.registry_paths import located
 from tcip_mcp.server import tool
 from tcip_store import (
@@ -40,7 +43,9 @@ from tcip_store import (
 )
 
 if TYPE_CHECKING:
+    from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.execution import Pass
+    from tcip_mcp.pipelines.image_utils import UnreadPhotograph
     from tcip_mcp.pipelines.inference.passes import DetectionPass, HeadPass
     from tcip_mcp.pipelines.raster_source import RasterSource
 
@@ -151,6 +156,11 @@ def infer(
     image, and ``canceled`` asked before each image: once it answers true the pass stops at that
     image boundary and publishes the documents predicted, or publishes nothing when it predicted
     none.
+
+    Over a capture, before anything is predicted and under a dry run too, each photograph's
+    header is read, ``canceled`` asked before each; every one that will not read is named in one
+    error answer and nothing is predicted. A photograph whose pixels fail to decode during the
+    pass answers its own sentence, and nothing is published.
     """
     from tcip_mcp.assessment import read_assessment
     from tcip_mcp.buckets import pass_documents, publish
@@ -230,6 +240,9 @@ def infer(
         ).runnable()
     except (ExecutionRefusedError, LogicalImageError, ValueError) as exc:
         return {"error": str(exc)}
+    unreadable = _unreadable_headers(p.paths, canceled)
+    if unreadable is not None:
+        return {"error": str(unreadable)}
 
     # A raster pass reads its raster through one reader, opened at the model's count: the
     # identity it records and the predictions it publishes are of the one frame that reader serves.
@@ -310,7 +323,10 @@ def infer(
             except ReadRefusedError as exc:
                 return {"error": str(exc)}
         else:
-            results = list(_image_results(p, progress, canceled))
+            try:
+                results = list(_image_results(p, progress, canceled))
+            except UnreadablePhotographError as exc:
+                return {"error": str(exc)}
             if not results and canceled is not None and canceled():
                 return {
                     "dataset_root": str(root),
@@ -352,6 +368,28 @@ def infer(
         "date": published.date,
         "dropped_boxes": published.dropped_boxes,
     }
+
+
+def _unreadable_headers(
+    paths: list[Path | BandGroupRef], canceled: Canceled | None
+) -> UnreadablePhotographError | None:
+    """Return the one refusal naming every photograph among ``paths`` whose header will not read.
+
+    ``None`` when each reads. Only a photograph's header is read; ``canceled`` is asked before
+    each path and the pass stops at the first it answers true for.
+    """
+    unread: list[UnreadPhotograph] = []
+    for path in paths:
+        if canceled is not None and canceled():
+            break
+        header = SourceHeader(path)
+        if header.kind != "photo":
+            continue
+        try:
+            header.frame_at(header.route_channels)
+        except UnreadablePhotographError as exc:
+            unread.extend(exc.photographs)
+    return UnreadablePhotographError(unread) if unread else None
 
 
 def _image_results(
@@ -402,7 +440,10 @@ def run_inference(
     capture and assessment behind them, in one commit. A bucket is published once: a name already
     published under that root refuses once the pass has predicted, and a new run names a new
     bucket. Images or a raster under a dataset root never registered refuse before anything is
-    read, a dry run and a resume included, naming ``register_dataset``.
+    read, a dry run and a resume included, naming ``register_dataset``. A capture holding
+    photographs whose headers will not read answers one error naming every one, before anything
+    is predicted and under a dry run too; a photograph whose pixels fail to decode during the
+    pass answers its own sentence, and nothing is published either way.
 
     With ``assessment_id`` the pass runs exactly that assessment's execution record (its conf,
     object density, mask cut, tile edge, overlap, merge and threshold)
