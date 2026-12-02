@@ -120,12 +120,15 @@ ingest_images(source="<raw folder or glob>")
   before anything is copied or moved, as a raised tool error naming that file.
 - Copies no photograph that will not read: each photograph (a file decoded through Pillow, not
   a TIFF, an array container or a band group's manifest or member) is decoded before it is
-  copied, and one that will not decode is copied nowhere and named in `refused` with its
-  reason, which asks for a readable copy of the original, or names a missing decoder when the
-  environment has none for its extension. A file of an extension the platform does not read is
-  named in `refused` too, and a file that could not be read at all (missing, held by another
-  program, denied) in `errors`; the rest of the batch is copied. When nothing is copied, the
-  call answers an error naming every refusal and failure, and leaves no audit line.
+  copied, and one whose pixels will not decode is copied nowhere and named in `refused` with
+  its reason. The reason asks for a readable copy of the original, says the photograph states
+  more pixels than the platform opens and gives that limit in megapixels, or names a missing
+  decoder when the environment has none for its extension. A PNG whose pixels decode whole is
+  copied even when Pillow refuses a chunk that follows them. A file of an extension the
+  platform does not read is named in `refused` too, and a file that could not be read at all
+  (missing, held by another program, denied) in `errors`; the rest of the batch is copied. When
+  nothing is copied, the call answers an error naming every refusal and failure, and leaves no
+  audit line.
 - Relay the manifest to the human: its `files` (each with its date, which names its bucket),
   `skipped_collisions`, `refused` and `errors`, especially a refusal, many files in the
   undated bucket (their dates may need stating), and each `unreadable` date, which separates
