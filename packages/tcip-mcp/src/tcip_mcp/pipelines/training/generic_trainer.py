@@ -836,15 +836,18 @@ def apply_stage_freeze(
 ) -> int:
     """Apply a stage's progressive-unfreeze policy and return the resulting trainable-param count.
 
-    ``freeze_to``: ``0`` trains everything; ``<0`` freezes every stage the model's ``backbone``
-    declares (``num_stages``); ``>0`` freezes up to that stage, each through the model's own
-    ``freeze_backbone``. Refuses (``ValueError``) a nonzero ``freeze_to`` over a model exposing
-    no ``freeze_backbone``, and a negative one over a backbone declaring no ``num_stages``. With
-    ``prev_trainable`` given, an unfreeze that shrinks the trainable set raises
-    (``RuntimeError``).
+    ``freeze_to``: ``0`` trains everything, first releasing the model's own freeze through
+    ``freeze_backbone(0)`` where it exposes one; ``<0`` freezes every stage the model's
+    ``backbone`` declares (``num_stages``); ``>0`` freezes up to that stage, each through the
+    model's own ``freeze_backbone``. Refuses (``ValueError``) a nonzero ``freeze_to`` over a model
+    exposing no ``freeze_backbone``, and a negative one over a backbone declaring no
+    ``num_stages``. With ``prev_trainable`` given, an unfreeze that shrinks the trainable set
+    raises (``RuntimeError``).
     """
     freeze_backbone = getattr(model, "freeze_backbone", None)
     if not freeze_to:
+        if freeze_backbone is not None:
+            freeze_backbone(0)
         for p in model.parameters():
             p.requires_grad = True
     elif freeze_backbone is None:
