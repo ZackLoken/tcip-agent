@@ -17,7 +17,6 @@ import hashlib
 import io
 import math
 import os
-import struct
 from collections import OrderedDict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -749,21 +748,14 @@ def _pillow_refusals() -> tuple[type[Exception], ...]:
 
     ``Image.open`` raises ``UnidentifiedImageError``, an ``OSError``, for bytes no plugin
     identifies, ``DecompressionBombError`` for a header stating more than twice
-    ``Image.MAX_IMAGE_PIXELS`` pixels, and a plugin's own ``OSError`` or ``ValueError`` from its
-    header parse. ``ImageFile.load`` raises ``OSError`` for truncated or undecodable data,
-    ``ValueError`` for a tile it cannot place, and a plugin's chunk reader ``SyntaxError``,
-    ``EOFError`` or ``struct.error``.
+    ``Image.MAX_IMAGE_PIXELS`` pixels, and a plugin's own ``OSError`` or ``ValueError`` (a
+    truncated PNG chunk) from its header parse. ``ImageFile.load`` raises ``OSError`` for
+    truncated or undecodable data, and a plugin's chunk reader ``SyntaxError`` (a broken PNG
+    chunk) or ``ValueError``.
     """
     from PIL import Image
 
-    return (
-        OSError,
-        SyntaxError,
-        ValueError,
-        EOFError,
-        struct.error,
-        Image.DecompressionBombError,
-    )
+    return (OSError, SyntaxError, ValueError, Image.DecompressionBombError)
 
 
 def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:

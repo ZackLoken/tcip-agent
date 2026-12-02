@@ -117,6 +117,29 @@ def _broken_chunk(path: Path) -> Path:
     return path
 
 
+def _short_phys(path: Path, *, after_pixels: bool) -> Path:
+    """Write at ``path`` a PNG holding a two-byte ``pHYs`` chunk; return ``path``.
+
+    Pillow parses a ``pHYs`` chunk before the pixel chunks at its open and one after them at its
+    decode, and refuses a ``pHYs`` shorter than nine bytes either way.
+    """
+    whole = _jpeg(8, "RGB", "PNG")
+    parts, at = [], 8
+    while at < len(whole):
+        (length,) = struct.unpack(">I", whole[at : at + 4])
+        parts.append(whole[at : at + 12 + length])
+        at += 12 + length
+    short = _png_chunk(b"pHYs", b"\x00\x00")
+    placed = (
+        parts[:-1] + [short, parts[-1]]
+        if after_pixels
+        else [parts[0], short, *parts[1:]]
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(placed))
+    return path
+
+
 def _ingested(project: Path, source: Path) -> IngestManifest:
     """Return the manifest ``ingest_images`` answers for ``source``; an error answer fails."""
     manifest = ingest_images(project, source=str(source), actor=None)
@@ -492,6 +515,29 @@ def test_a_photograph_stating_more_pixels_than_pillow_opens_is_refused_and_the_r
             "source": str(huge),
             "reason": f"The photograph at {huge} could not be read ({pillow.value}); "
             f"{REPLACE}",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "after_pixels", [False, True], ids=["at_open", "at_decode"]
+)
+def test_a_photograph_holding_a_truncated_chunk_is_refused_and_the_rest_copy(
+    project: Path, tmp_path: Path, after_pixels: bool
+) -> None:
+    """A PNG whose ``pHYs`` chunk is cut short is named with Pillow's reason, at open or decode."""
+    raw = tmp_path / "raw"
+    _readable(raw / "a.jpg")
+    short = _short_phys(raw / "short.png", after_pixels=after_pixels)
+
+    manifest = _ingested(project, raw)
+
+    assert _placed(manifest) == {"a.jpg"}
+    assert manifest.refused == [
+        {
+            "source": str(short),
+            "reason": f"The photograph at {short} could not be read "
+            f"(Truncated pHYs chunk); {REPLACE}",
         }
     ]
 
