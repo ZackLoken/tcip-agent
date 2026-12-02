@@ -5,7 +5,15 @@ import { committedOf, messageOf, StructuredRefusalError } from "@/api/http";
 import { terminalApi } from "@/api/terminal";
 import { ENDED, type HandOffAnswer, type TerminalEnd } from "@/api/types.generated";
 import { AGENT_NAME } from "@/lib/agentName";
-import { keepArrangement, resetDockModel, startingDockModel } from "@/lib/dock";
+import {
+  closePane,
+  keepArrangement,
+  LAYERS,
+  openPane,
+  type PaneId,
+  paneState,
+  startingDockModel,
+} from "@/lib/dock";
 import type { ReconnectingSocket } from "@/lib/reconnectingSocket";
 import { tell } from "@/lib/tell";
 import type { AppState } from "@/store/appState";
@@ -42,11 +50,26 @@ export interface PanesSlice {
   dockModel: Model;
   /** Bumped by every change to the arrangement, so a reader of the model renders again. */
   dockRevision: number;
-  /** Replace the arrangement with the default, keeping the work area mounted and every session. */
-  resetDockLayout: () => void;
   /** The element the active tab's toolbars are drawn into, above the dock; null while none is. */
   commandRow: HTMLElement | null;
   setCommandRow: (row: HTMLElement | null) => void;
+  /** The element the Annotate review strip is drawn into, under the dock at the window's full
+   *  width; null while none is. */
+  reviewRow: HTMLElement | null;
+  setReviewRow: (row: HTMLElement | null) => void;
+  /** The element inside the Layers pane the Annotate tab draws the photo's layers into; null
+   *  while the pane is closed. */
+  layersHost: HTMLElement | null;
+  setLayersHost: (host: HTMLElement | null) => void;
+  /** Whether the person wants the Layers pane while Annotate is shown: the page's own choice,
+   *  kept until a reload. */
+  layersWanted: boolean;
+  /** Open pane `id` as the person asks, the Layers pane becoming wanted. */
+  showPane: (id: PaneId) => void;
+  /** Close pane `id` as the person asks, the Layers pane becoming unwanted. */
+  hidePane: (id: PaneId) => void;
+  /** Close pane `id` when it is open and open it otherwise, as the person asks. */
+  togglePaneShown: (id: PaneId) => void;
 
   /** The terminal's session the backend holds for this page, whether or not its pane is shown. */
   terminalSession: string | null;
@@ -138,15 +161,27 @@ export const createPanesSlice: StateCreator<AppState, [], [], PanesSlice> = (set
   }
 
   return {
-    dockModel: listened(startingDockModel(window.innerWidth)),
+    dockModel: listened(startingDockModel()),
     dockRevision: 0,
-    resetDockLayout: () => {
-      const model = listened(resetDockModel(get().dockModel));
-      keepArrangement(model);
-      set((s) => ({ dockModel: model, dockRevision: s.dockRevision + 1 }));
-    },
     commandRow: null,
     setCommandRow: (commandRow) => set({ commandRow }),
+    reviewRow: null,
+    setReviewRow: (reviewRow) => set({ reviewRow }),
+    layersHost: null,
+    setLayersHost: (layersHost) => set({ layersHost }),
+    layersWanted: true,
+    showPane: (id) => {
+      openPane(get().dockModel, id);
+      if (id === LAYERS) set({ layersWanted: true });
+    },
+    hidePane: (id) => {
+      closePane(get().dockModel, id);
+      if (id === LAYERS) set({ layersWanted: false });
+    },
+    togglePaneShown: (id) => {
+      if (paneState(get().dockModel, id) === "open") get().hidePane(id);
+      else get().showPane(id);
+    },
 
     terminalSession: null,
     terminalPhase: "live",

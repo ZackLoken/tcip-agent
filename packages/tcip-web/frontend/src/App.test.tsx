@@ -21,7 +21,7 @@ import { useStore } from "@/store";
 import { RUN_REFRESH_MS } from "@/tabs/trainingMetrics";
 import { loadOf } from "@/test/annotate";
 import { BAND_ANSWERS } from "@/test/bands";
-import { measureWindow, PANE_FOCUS } from "@/test/dock";
+import { closeEveryPane, measureWindow, PANE_FOCUS } from "@/test/dock";
 import { INFERENCE_ANSWERS } from "@/test/inference";
 import { LABEL_ANSWERS } from "@/test/labels";
 import { announcements, areaEntrySaying, metaLine } from "@/test/notifications";
@@ -100,7 +100,7 @@ const initialStoreState = useStore.getState();
 beforeEach(() => {
   measureWindow();
   useStore.setState(initialStoreState, true);
-  useStore.getState().resetDockLayout();
+  closeEveryPane();
   useStore.getState().setUser("grower");
   vi.mocked(api.projects.list).mockResolvedValue(PROJECT_FIXTURES.picker);
   vi.mocked(trainingApi.listRuns).mockReset().mockResolvedValue({ runs: [], sweeps: [] });
@@ -212,7 +212,7 @@ describe("App annotator gate", () => {
     expect(await screen.findByText("Open a project")).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("tabpanel", { name: /meta/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Toggle agent terminal" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Agent terminal" })).not.toBeInTheDocument();
     expect(screen.queryByText("no project open")).not.toBeInTheDocument();
     expect(stateSocket.connect).not.toHaveBeenCalled();
     expect(stateSocket.subscribePanel).not.toHaveBeenCalled();
@@ -226,7 +226,7 @@ describe("App annotator gate", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     expect(await screen.findByRole("tabpanel", { name: /meta/i })).toBeInTheDocument();
     expect(screen.getByRole("tablist")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Toggle agent terminal" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Agent terminal" })).toBeInTheDocument();
     expect(screen.getByText("no project open")).toBeInTheDocument();
     expect(stateSocket.connect).toHaveBeenCalledTimes(1);
     expect(stateSocket.subscribePanel).toHaveBeenCalled();
@@ -252,14 +252,12 @@ describe("App notifications area", () => {
     expect(screen.getByText(/Nothing to report/)).toBeVisible();
     await waitFor(() => expect(heading).toHaveFocus());
 
-    // Docked beside the work area, the area stays open on Escape; its strip's tab minimizes it.
+    // Docked beside the work area, the area stays open on Escape; its own Close closes it.
     fireEvent.keyDown(heading, { key: "Escape" });
     expect(button).toHaveAttribute("aria-expanded", "true");
-    const strip = screen.getByRole("tab", { name: "Notifications" });
-    strip.focus();
-    fireEvent.click(strip);
+    fireEvent.click(screen.getByRole("button", { name: "Close notifications" }));
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(strip).toHaveFocus();
+    await waitFor(() => expect(button).toHaveFocus());
     expect(screen.getByText("Open a project")).toBeInTheDocument();
   });
 
@@ -285,7 +283,7 @@ describe("App notifications area", () => {
     expect(screen.getByRole("button", { name: /a problem is ongoing/ })).toBeInTheDocument();
   });
 
-  it("opens and minimizes beside the project shell without remounting it", async () => {
+  it("opens and closes beside the project shell without remounting it", async () => {
     render(<App />);
     await screen.findByRole("tablist");
     const button = screen.getByRole("button", { name: "Notifications" });
@@ -313,7 +311,7 @@ describe("App admission through the picker", () => {
 
     expect(await screen.findByRole("tablist")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open" })).not.toHaveAttribute("aria-disabled");
     expect(useStore.getState().user).toBe("jordan");
     expect(useStore.getState().openChoice.projectId).toBe(VALLEY.record.id);
     expect(api.projects.open).toHaveBeenCalledTimes(1);
@@ -530,9 +528,9 @@ describe("App picker on the project already open", () => {
     // The picker's own poll is 2 s away, past waitFor's timeout: the card learns it is open
     // from the read the Open click chains on the open.
     const open = screen.getByRole("button", { name: "Open" });
-    await waitFor(() => expect(open).toBeDisabled());
+    await waitFor(() => expect(open).toHaveAttribute("aria-disabled", "true"));
     expect(open).toHaveAccessibleDescription(NO_IMAGES);
-    expect(screen.getByText(NO_IMAGES)).toBeInTheDocument();
+    expect(screen.getAllByText(NO_IMAGES).filter((e) => !e.matches(".sr-only"))).not.toEqual([]);
   });
 
   it("keeps Open on the card of an open project holding captures after Switch project", async () => {
@@ -552,7 +550,7 @@ describe("App picker on the project already open", () => {
 
     const open = await screen.findByRole("button", { name: "Open" });
     expect(await screen.findByText("open")).toBeInTheDocument();
-    expect(open).toBeEnabled();
+    expect(open).not.toHaveAttribute("aria-disabled");
     expect(open).not.toHaveAccessibleDescription(NO_IMAGES);
     expect(screen.queryByText(NO_IMAGES)).not.toBeInTheDocument();
   });

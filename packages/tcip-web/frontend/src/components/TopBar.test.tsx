@@ -3,15 +3,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { NotificationsButton } from "@/components/Notifications";
 import { TopBar } from "@/components/TopBar";
-import { AGENT_NAME } from "@/lib/agentName";
-import { NOTIFICATIONS, openPane, paneState, TERMINAL } from "@/lib/dock";
+import { HELP, openPane, paneState, TERMINAL } from "@/lib/dock";
 import { useStore } from "@/store";
+import { closeEveryPane } from "@/test/dock";
 
 const initialStoreState = useStore.getState();
 
 beforeEach(() => {
   useStore.setState(initialStoreState, true);
-  useStore.getState().resetDockLayout();
+  closeEveryPane();
   useStore.getState().setUser("grower");
 });
 
@@ -34,147 +34,69 @@ describe("TopBar logo", () => {
 });
 
 describe("TopBar before a name is committed", () => {
-  it("shows the logo and the notifications button, and neither the tabs nor the agent toggle", () => {
+  it("shows the logo and the notifications button, and neither the tabs nor another pane's button", () => {
     act(() => useStore.getState().setUser(""));
     renderTopBar();
     expect(screen.getByRole("img", { name: "Savanna Institute" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    const panes = within(screen.getByRole("group", { name: "Panes" })).getAllByRole("button");
+    expect(panes.map((b) => b.getAttribute("aria-label"))).toEqual(["Notifications"]);
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Toggle agent terminal" })).not.toBeInTheDocument();
   });
 });
 
-describe("TopBar agent button", () => {
-  const agentButton = () => screen.getByRole("button", { name: "Toggle agent terminal" });
+describe("TopBar pane buttons", () => {
+  const paneButtons = () =>
+    within(screen.getByRole("group", { name: "Panes" })).getAllByRole("button");
 
-  it("shows a hidden icon and no word, its title the terminal header's own words", () => {
+  it("reads the terminal, notifications and help, each an icon with its name and tooltip", () => {
     renderTopBar();
-    const button = agentButton();
-
-    expect(button.textContent).not.toMatch(/[A-Za-z]/);
-    expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    expect(button).toHaveAttribute("title", AGENT_NAME);
+    const buttons = paneButtons();
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Agent terminal",
+      "Notifications",
+      "Help",
+    ]);
+    for (const button of buttons) {
+      expect(button.textContent).not.toMatch(/[A-Za-z]/);
+      expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    }
+    expect(buttons[0]).toHaveAttribute("title", "Agent terminal");
+    expect(buttons[2]).toHaveAttribute("title", "Help");
+    expect(screen.queryByRole("button", { name: "Panes" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("handoff-mark")).not.toBeInTheDocument();
   });
 
-  it("opens the terminal's pane, pressed while it is open, and minimizes it on a second press", () => {
-    renderTopBar();
-    expect(agentButton()).toHaveAttribute("aria-pressed", "false");
+  it.each([
+    [TERMINAL, "Agent terminal"],
+    [HELP, "Help"],
+  ] as const)(
+    "opens %s's pane, pressed while it is open, and closes it on a second press",
+    (id, name) => {
+      renderTopBar();
+      const button = () => screen.getByRole("button", { name });
+      expect(button()).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.click(agentButton());
-    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("open");
-    expect(agentButton()).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(button());
+      expect(paneState(useStore.getState().dockModel, id)).toBe("open");
+      expect(button()).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(agentButton());
-    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("minimized");
-    expect(agentButton()).toHaveAttribute("aria-pressed", "false");
-  });
+      fireEvent.click(button());
+      expect(paneState(useStore.getState().dockModel, id)).toBe("closed");
+      expect(button()).toHaveAttribute("aria-pressed", "false");
+    },
+  );
 
   it("says the agent is writing its hand-off, with a mark, while the pane is not open and the switch waits", () => {
     renderTopBar();
     act(() => useStore.setState({ terminalPhase: "handing-off" }));
-    expect(agentButton().title).toMatch(/writing its hand-off/);
+    const [agent] = paneButtons();
+    expect(agent.title).toMatch(/writing its hand-off/);
+    expect(agent.getAttribute("aria-label")).toMatch(/^Agent terminal: /);
     expect(screen.getByTestId("handoff-mark")).toBeInTheDocument();
 
     act(() => openPane(useStore.getState().dockModel, TERMINAL));
-    expect(agentButton()).toHaveAttribute("title", AGENT_NAME);
+    expect(agent).toHaveAttribute("title", "Agent terminal");
     expect(screen.queryByTestId("handoff-mark")).not.toBeInTheDocument();
-  });
-});
-
-describe("TopBar buttons on the right", () => {
-  it("reads the agent toggle, the Panes menu, then the notifications button", () => {
-    renderTopBar();
-    const buttons = screen
-      .getAllByRole("button")
-      .filter((b) => b.getAttribute("role") !== "tab")
-      .map((b) => b.getAttribute("aria-label"));
-    expect(buttons).toEqual(["Toggle agent terminal", "Panes", "Notifications"]);
-  });
-});
-
-describe("TopBar Panes menu", () => {
-  /** Open the Panes menu from the keyboard, as a person tabbing to its button and pressing Enter. */
-  function openMenu() {
-    const button = screen.getByRole("button", { name: "Panes" });
-    button.focus();
-    fireEvent.click(button);
-    return screen.getByRole("menu", { name: "Panes" });
-  }
-
-  const COMMANDS = [
-    "Open agent terminal",
-    "Minimize agent terminal",
-    "Close agent terminal",
-    "Open notifications",
-    "Minimize notifications",
-    "Close notifications",
-    "Reset layout",
-  ];
-
-  it("reaches every command by its name from the keyboard, moving with the arrow keys", () => {
-    renderTopBar();
-    const menu = openMenu();
-    const items = within(menu).getAllByRole("menuitem");
-    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual(COMMANDS);
-    expect(items[0]).toHaveFocus();
-    for (const item of items.slice(1)) {
-      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-      expect(item).toHaveFocus();
-    }
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-    expect(items[0]).toHaveFocus();
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Panes" })).toHaveFocus();
-  });
-
-  it("keeps a command that cannot run focusable, disabled with its reason, which describes it", () => {
-    renderTopBar();
-    const menu = openMenu();
-    const minimize = within(menu).getByRole("menuitem", { name: "Minimize agent terminal" });
-    expect(minimize).toHaveAttribute("aria-disabled", "true");
-    expect(minimize).toHaveAccessibleDescription("The agent terminal pane is closed.");
-    fireEvent.click(minimize);
-    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("closed");
-    expect(within(menu).getByRole("menuitem", { name: "Open agent terminal" })).not.toHaveAttribute(
-      "aria-disabled",
-    );
-  });
-
-  it("opens, minimizes and closes each pane, and Reset layout returns the default with both closed", () => {
-    renderTopBar();
-    const run = (name: string) =>
-      fireEvent.click(within(openMenu()).getByRole("menuitem", { name }));
-    const model = () => useStore.getState().dockModel;
-
-    run("Open agent terminal");
-    expect(paneState(model(), TERMINAL)).toBe("open");
-    run("Open notifications");
-    expect([paneState(model(), TERMINAL), paneState(model(), NOTIFICATIONS)]).toEqual([
-      "minimized",
-      "open",
-    ]);
-    run("Minimize notifications");
-    expect(paneState(model(), NOTIFICATIONS)).toBe("minimized");
-    run("Close agent terminal");
-    expect(paneState(model(), TERMINAL)).toBe("closed");
-    run("Open agent terminal");
-    expect(paneState(model(), TERMINAL)).toBe("open");
-
-    run("Reset layout");
-    expect([paneState(model(), TERMINAL), paneState(model(), NOTIFICATIONS)]).toEqual([
-      "closed",
-      "closed",
-    ]);
-  });
-
-  it("says the terminal starts once the person is named, before a name is committed", () => {
-    act(() => useStore.getState().setUser(""));
-    renderTopBar();
-    const open = within(openMenu()).getByRole("menuitem", { name: "Open agent terminal" });
-    expect(open).toHaveAttribute("aria-disabled", "true");
-    expect(open).toHaveAccessibleDescription("The agent terminal starts once you enter your name.");
   });
 });
 

@@ -1,8 +1,17 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Dock } from "@/components/Dock";
-import { defaultDockModel, NOTIFICATIONS, openPane, resetDockModel } from "@/lib/dock";
+import {
+  closePane,
+  defaultDockModel,
+  HELP,
+  LAYERS,
+  NOTIFICATIONS,
+  openPane,
+  type PaneId,
+  workMinWidth,
+} from "@/lib/dock";
 import { dockWithNotificationsOpen, measureWindow, PANE_FOCUS } from "@/test/dock";
 
 afterEach(() => {
@@ -23,22 +32,47 @@ describe("Dock with the notifications pane open", () => {
     expect(dock).toContainElement(pane);
   });
 
-  it("bounds the pane's splitter from the dock's measured width", async () => {
-    render(dockWithNotificationsOpen());
+  it("keeps the work area the width the column's largest share leaves it", async () => {
+    const { container } = render(dockWithNotificationsOpen());
     await PANE_FOCUS.panel();
-    const splitter = screen.getByRole("separator");
-    expect(splitter).toHaveAttribute("aria-valuemin", "320");
-    expect(splitter).toHaveAttribute("aria-valuemax", "896");
+    const [work] = container.querySelectorAll<HTMLElement>(".flexlayout__tabset_container");
+    expect(work.style.minWidth).toBe(`${workMinWidth(1280)}px`);
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", "vertical");
   });
 
-  it("keeps the work area's element through a reset of the arrangement", async () => {
+  it("keeps the work area's element when a pane closes", async () => {
     const model = defaultDockModel();
     openPane(model, NOTIFICATIONS);
     const work = <p>the work in hand</p>;
-    const { rerender } = render(<Dock model={model} work={work} />);
+    render(<Dock model={model} work={work} />);
     const before = await screen.findByText("the work in hand");
-    rerender(<Dock model={resetDockModel(model)} work={work} />);
+    act(() => closePane(model, NOTIFICATIONS));
     expect(screen.getByText("the work in hand")).toBe(before);
-    expect(screen.queryByRole("tabpanel", { name: "Notifications" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Notifications" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Dock with every pane open", () => {
+  beforeEach(measureWindow);
+
+  // The terminal's row draws once it is first shown and is read with its session in TerminalRail's.
+  it("stacks the panes as rows of one column, each with its heading and close command, a splitter between each two", async () => {
+    const model = defaultDockModel();
+    const opened: PaneId[] = [HELP, LAYERS, NOTIFICATIONS];
+    for (const id of opened) openPane(model, id);
+    render(<Dock model={model} work={null} />);
+    for (const name of ["Layers", "Notifications", "Help"]) {
+      expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: `Close ${name.toLowerCase()}` }),
+      ).toBeInTheDocument();
+    }
+    const splitters = screen.getAllByRole("separator");
+    expect(splitters.map((s) => s.getAttribute("aria-orientation"))).toEqual([
+      "vertical",
+      "horizontal",
+      "horizontal",
+    ]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

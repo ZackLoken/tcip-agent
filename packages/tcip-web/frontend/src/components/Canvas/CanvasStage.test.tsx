@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/api/client";
 import { CanvasStage, type CanvasRegion } from "@/components/Canvas/CanvasStage";
-import { HelpOverlay } from "@/components/HelpOverlay";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { LoadedImage } from "@/lib/imageLoader";
 import { useStore } from "@/store";
 import { dockWithNotificationsOpen, measureWindow, PANE_FOCUS } from "@/test/dock";
@@ -392,10 +392,11 @@ describe("CanvasStage Space-to-pan", () => {
     render(
       <>
         <CanvasStage imageUrl={null} imgWidth={1000} imgHeight={800} onHostSize={ignoreSize} />
-        <HelpOverlay activeTab="annotate" />
+        <ConfirmDialog heading="Remove?" onClose={() => {}}>
+          <p>Removing cannot be undone.</p>
+        </ConfirmDialog>
       </>,
     );
-    fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
     const notPrevented = fireEvent.keyDown(document.body, space);

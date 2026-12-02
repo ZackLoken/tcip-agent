@@ -1,7 +1,9 @@
 import { Bell } from "lucide-react";
 import { forwardRef, useId } from "react";
 
+import { PaneHeader } from "@/components/PaneHeader";
 import { dismissLabel } from "@/lib/dismissLabel";
+import { NOTIFICATIONS, paneButtonId, paneHeadingId } from "@/lib/dock";
 import { useStore } from "@/store";
 import {
   type EntryAction,
@@ -13,8 +15,6 @@ import {
   selectStanding,
   textOf,
 } from "@/store/slices/notifications";
-
-export const NOTIFICATIONS_HEADING_ID = "notifications-heading";
 
 /** The top bar's notifications button: its mark counts the entries new since the area was last
  *  open and shows a dot while any condition holds, whether or not its entry was dismissed. */
@@ -35,11 +35,12 @@ export const NotificationsButton = forwardRef<
   return (
     <button
       ref={ref}
+      id={paneButtonId(NOTIFICATIONS)}
       onClick={onToggle}
       aria-expanded={open}
       aria-label={name}
       title={name}
-      className={`relative flex items-center gap-1.5 px-2.5 h-7 rounded text-[13px] font-medium transition-colors ${
+      className={`relative flex items-center gap-1.5 px-2.5 h-7 rounded text-[13px] font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70 ${
         open
           ? "bg-tcip-accent text-white"
           : "bg-transparent text-tcip-muted hover:text-tcip-fg hover:bg-tcip-hover"
@@ -125,7 +126,8 @@ export function NotificationItem(props: Placement) {
       className="h-6 w-6 shrink-0 rounded text-tcip-muted hover:bg-tcip-hover hover:text-tcip-fg"
       onClick={() => {
         dismiss(entry.id);
-        if (props.placement === "area") document.getElementById(NOTIFICATIONS_HEADING_ID)?.focus();
+        if (props.placement === "area")
+          document.getElementById(paneHeadingId(NOTIFICATIONS))?.focus();
         else props.afterDismiss();
       }}
       aria-label={`${dismissLabel(text)} (${[target, time].filter(Boolean).join(", ")})`}
@@ -183,27 +185,24 @@ export function NotificationsPane() {
 
   return (
     <section
-      aria-labelledby={NOTIFICATIONS_HEADING_ID}
-      className="flex min-h-full flex-col bg-tcip-panel text-tcip-fg"
+      aria-labelledby={paneHeadingId(NOTIFICATIONS)}
+      className="flex h-full flex-col bg-tcip-panel text-tcip-fg"
     >
-      <h2
-        id={NOTIFICATIONS_HEADING_ID}
-        tabIndex={-1}
-        className="px-3 pt-3 pb-2 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-tcip-focus"
-      >
-        Notifications
-      </h2>
-      {entries.length ? (
-        <ul className="flex flex-col gap-1 px-2 pb-3">
-          {entries.toReversed().map((entry) => (
-            <NotificationItem key={entry.id} placement="area" entry={entry} />
-          ))}
-        </ul>
-      ) : (
-        <p className="px-3 text-[13px] text-tcip-muted">
-          Nothing to report. What the app needs you to know stays listed here until you dismiss it.
-        </p>
-      )}
+      <PaneHeader id={NOTIFICATIONS} />
+      <div className="min-h-0 flex-1 overflow-y-auto pt-2">
+        {entries.length ? (
+          <ul className="flex flex-col gap-1 px-2 pb-3">
+            {entries.toReversed().map((entry) => (
+              <NotificationItem key={entry.id} placement="area" entry={entry} />
+            ))}
+          </ul>
+        ) : (
+          <p className="px-3 text-[13px] text-tcip-muted">
+            Nothing to report. What the app needs you to know stays listed here until you dismiss
+            it.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

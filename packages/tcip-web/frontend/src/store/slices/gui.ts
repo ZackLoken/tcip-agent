@@ -111,10 +111,6 @@ export interface GuiSlice {
   activeValues: ActiveValues;
   /** What the canvas's outline colors say; held by this page only, the attribute after a reload. */
   colorBy: ColorBy;
-  /** Whether the help overlay is open. */
-  helpOpen: boolean;
-  /** Whether the Annotate canvas's Subjects pane shows its body; held by this page only. */
-  subjectsPaneOpen: boolean;
   /** The Annotate canvas stage's own measurement of its host; null while none is mounted or it
    *  has at most one pixel on a side. */
   canvasHost: HostSize | null;
@@ -153,8 +149,6 @@ export interface GuiSlice {
     value: string | null,
   ) => void;
   setColorBy: (colorBy: ColorBy) => void;
-  setHelpOpen: (open: boolean) => void;
-  setSubjectsPaneOpen: (open: boolean) => void;
   setCanvasHost: (host: HostSize | null) => void;
 }
 
@@ -166,8 +160,6 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
   canvasShownImage: null,
   activeValues: {},
   colorBy: "attribute",
-  helpOpen: false,
-  subjectsPaneOpen: true,
   canvasHost: null,
 
   patchGui: (partial) => set((s) => ({ gui: { ...s.gui, ...partial } })),
@@ -304,7 +296,5 @@ export const createGuiSlice: StateCreator<AppState, [], [], GuiSlice> = (set, ge
     }));
   },
   setColorBy: (colorBy) => set({ colorBy }),
-  setHelpOpen: (helpOpen) => set({ helpOpen }),
-  setSubjectsPaneOpen: (subjectsPaneOpen) => set({ subjectsPaneOpen }),
   setCanvasHost: (canvasHost) => set({ canvasHost }),
 });

@@ -92,12 +92,12 @@ import {
 } from "@/api/types.generated";
 import { Dock } from "@/components/Dock";
 import { AGENT_NAME } from "@/lib/agentName";
-import { closePane, minimizePane, openPane, paneState, TERMINAL } from "@/lib/dock";
+import { closePane, openPane, paneState, TERMINAL } from "@/lib/dock";
 import { MAX_BACKOFF_MS } from "@/lib/reconnectingSocket";
 import { useStore } from "@/store";
 import { RESUME_FAULT_KEY, RESUME_FAULT_SAID } from "@/store/slices/panes";
 import { RESULTS_ANSWERS } from "@/test/deliveryRecords";
-import { measureWindow } from "@/test/dock";
+import { closeEveryPane, measureWindow } from "@/test/dock";
 import { entriesSaying } from "@/test/notifications";
 import { thrown } from "@/test/refusals";
 import { TERMINAL_ANSWERS } from "@/test/terminal";
@@ -177,7 +177,7 @@ beforeEach(() => {
     terminalError: null,
     notifications: [],
   });
-  useStore.getState().resetDockLayout();
+  closeEveryPane();
   openTerminal();
   vi.mocked(terminalApi.status).mockResolvedValue(STATUS);
   vi.mocked(terminalApi.createSession).mockResolvedValue(LAUNCH);
@@ -276,18 +276,17 @@ describe("TerminalRail", () => {
     expect(termInstances[0].open).toHaveBeenCalled();
   });
 
-  it("Minimize keeps the pane as a tab of the strip, its socket on the same session", async () => {
+  it("Close removes the pane from the column and keeps its session", async () => {
     renderPane();
-    const ws = await openSocket();
-    fireEvent.click(screen.getByLabelText("Minimize agent terminal"));
-    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("minimized");
+    await openSocket();
+    fireEvent.click(screen.getByLabelText("Close agent terminal"));
+    expect(paneState(useStore.getState().dockModel, TERMINAL)).toBe("closed");
     expect(useStore.getState().terminalSession).toBe(FIRST_ID);
-    expect(ws.close).not.toHaveBeenCalled();
     expect(terminalApi.end).not.toHaveBeenCalled();
   });
 
   describe("the session outlives its pane", () => {
-    it("attaches a pane closed and reopened, and one minimized and reopened, to the one session, replaying it", async () => {
+    it("attaches a pane closed and reopened to the one session, replaying it", async () => {
       renderPane();
       await openSocket();
       act(() => closeTerminal());
@@ -297,10 +296,6 @@ describe("TerminalRail", () => {
       expect(reopened.url).toContain(`/api/terminal/ws/${FIRST_ID}`);
       served(reopened, { type: "output", data: "held screen", replay: true });
       expect(termInstances.at(-1)!.write).toHaveBeenCalledWith("held screen", expect.any(Function));
-
-      act(() => minimizePane(useStore.getState().dockModel, TERMINAL));
-      act(() => openTerminal());
-      await act(async () => {});
       expect(MockWebSocket.instances).toHaveLength(2);
       expect(terminalApi.createSession).toHaveBeenCalledTimes(1);
       expect(terminalApi.end).not.toHaveBeenCalled();
@@ -691,7 +686,7 @@ describe("TerminalRail", () => {
   });
 
   describe("ending the agent", () => {
-    it("the header holds the picker, the light, Minimize and Exit in that order", async () => {
+    it("the header holds the picker, the light, End and Close in that order", async () => {
       renderPane();
       await openSocket();
       const labelled = Array.from(
@@ -700,8 +695,8 @@ describe("TerminalRail", () => {
       expect(labelled).toEqual([
         "Agent harness",
         "Agent connected",
-        "Minimize agent terminal",
         "End the agent",
+        "Close agent terminal",
       ]);
       expect(screen.queryByText(/restart/i)).not.toBeInTheDocument();
     });

@@ -14,6 +14,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
+import { Power } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 
@@ -26,8 +27,9 @@ import {
   type TerminalStatus,
 } from "@/api/types.generated";
 import { NotificationItem } from "@/components/Notifications";
+import { PaneHeader } from "@/components/PaneHeader";
 import { AGENT_NAME } from "@/lib/agentName";
-import { minimizePane, paneState, TERMINAL } from "@/lib/dock";
+import { paneState, TERMINAL } from "@/lib/dock";
 import { createReconnectingSocket, jsonFrameHandlers } from "@/lib/reconnectingSocket";
 import { useStore } from "@/store";
 import { selectStanding } from "@/store/slices/notifications";
@@ -307,7 +309,7 @@ export function TerminalRail() {
     };
   }, [asked]);
 
-  // The pane shown again from its strip takes the keyboard to the terminal.
+  // The pane opened takes the keyboard to the terminal.
   useEffect(() => {
     if (shown) termRef.current?.focus();
   }, [shown]);
@@ -335,59 +337,46 @@ export function TerminalRail() {
 
   return (
     <section className="flex h-full flex-col bg-tcip-panel" aria-label="Agent terminal">
-      <div className="h-9 shrink-0 flex items-center justify-between px-3 border-b border-tcip-border bg-tcip-panel">
-        <div className="flex items-center gap-2">
-          <span className="text-[12px] font-medium text-tcip-muted">{AGENT_NAME}</span>
-          {asked.kind === "answered" && (
-            <select
-              aria-label="Agent harness"
-              title={PICKER_TITLE[phase]}
-              disabled={phase === "ending" || phase === "handing-off"}
-              value={row?.id ?? ""}
-              onChange={(e) =>
-                void useStore.getState().chooseTerminalProvider(e.target.value, row?.id)
-              }
-              className="h-6 max-w-[11rem] rounded border border-tcip-border bg-tcip-panel px-1 text-[13px] text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70 disabled:opacity-40"
-            >
-              {asked.status.providers.map((r) => (
-                <option
-                  key={r.id}
-                  value={r.id}
-                  disabled={r.kind === "unlaunchable"}
-                  title={r.kind === "unlaunchable" ? r.why : undefined}
-                >
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {row?.kind === "launchable" && running(phase) && (
-            <span
-              className={`inline-block h-1.5 w-1.5 rounded-full ${
-                conn === "open" ? "bg-tcip-accent" : "bg-tcip-warn animate-pulse"
-              }`}
-              title={
-                conn === "open"
-                  ? "Agent connected"
-                  : conn === "reconnecting"
-                    ? "Reconnecting…"
-                    : "Connecting…"
-              }
-              aria-label={conn === "open" ? "Agent connected" : "Agent connecting"}
-            />
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => minimizePane(useStore.getState().dockModel, TERMINAL)}
-            aria-label="Minimize agent terminal"
-            title="Minimize (the agent keeps running); reopen from its tab on the right edge or the agent button in the top bar"
-            className="grid h-6 w-6 place-items-center rounded text-tcip-muted transition-colors hover:bg-tcip-hover hover:text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70"
+      <PaneHeader id={TERMINAL}>
+        {asked.kind === "answered" && (
+          <select
+            aria-label="Agent harness"
+            title={PICKER_TITLE[phase]}
+            disabled={phase === "ending" || phase === "handing-off"}
+            value={row?.id ?? ""}
+            onChange={(e) =>
+              void useStore.getState().chooseTerminalProvider(e.target.value, row?.id)
+            }
+            className="h-6 min-w-0 max-w-[11rem] rounded border border-tcip-border bg-tcip-panel px-1 text-[13px] text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70 disabled:opacity-40"
           >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-              <path d="M4 11h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
+            {asked.status.providers.map((r) => (
+              <option
+                key={r.id}
+                value={r.id}
+                disabled={r.kind === "unlaunchable"}
+                title={r.kind === "unlaunchable" ? r.why : undefined}
+              >
+                {r.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {row?.kind === "launchable" && running(phase) && (
+          <span
+            className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+              conn === "open" ? "bg-tcip-accent" : "bg-tcip-warn animate-pulse"
+            }`}
+            title={
+              conn === "open"
+                ? "Agent connected"
+                : conn === "reconnecting"
+                  ? "Reconnecting…"
+                  : "Connecting…"
+            }
+            aria-label={conn === "open" ? "Agent connected" : "Agent connecting"}
+          />
+        )}
+        <div className="ml-auto flex items-center gap-1">
           {confirmingExit ? (
             <>
               <span className="text-[12px] text-tcip-muted">End the agent?</span>
@@ -415,23 +404,16 @@ export function TerminalRail() {
                 title={
                   phase === "handing-off"
                     ? "End the agent now, without waiting for its hand-off; the chosen harness then starts"
-                    : "End the agent"
+                    : `End ${AGENT_NAME}; closing the pane keeps it running`
                 }
                 className="grid h-6 w-6 place-items-center rounded text-tcip-muted transition-colors hover:bg-tcip-hover hover:text-tcip-fg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-tcip-accent/70"
               >
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-                  <path
-                    d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <Power aria-hidden="true" className="tcip-icon" />
               </button>
             )
           )}
         </div>
-      </div>
+      </PaneHeader>
       {running(phase) && resumeFault && (
         <div className="shrink-0 border-b border-tcip-border px-3 py-1">
           <NotificationItem

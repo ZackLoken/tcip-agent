@@ -1,189 +1,202 @@
 import {
   Actions,
-  BorderNode,
   DockLocation,
-  type IJsonBorderNode,
   type IJsonModel,
+  type IJsonRowNode,
   type IJsonTabNode,
+  type IJsonTabSetNode,
   Model,
   TabNode,
+  TabSetNode,
 } from "flexlayout-react";
 
 import { DOCKED_PANE_CLASS } from "@/lib/modalKeydown";
 
 /** The work area's tab, which holds the shell or the picker. */
 export const WORK = "work";
+/** The tab set holding the work area's tab alone. */
+export const WORK_SET = "work-set";
+/** The Annotate photo's layers: its subjects, its flags and the review source drawn. */
+export const LAYERS = "layers";
 /** The agent's terminal pane. */
 export const TERMINAL = "terminal";
 /** The notifications area's pane. */
 export const NOTIFICATIONS = "notifications";
+/** The shortcuts and canvas gestures. */
+export const HELP = "help";
 
 /** A supporting pane of the dock, by its tab's id. */
-export type PaneId = typeof TERMINAL | typeof NOTIFICATIONS;
+export type PaneId = typeof LAYERS | typeof TERMINAL | typeof NOTIFICATIONS | typeof HELP;
 
-/** Where a pane is: shown beside the work area, kept as a tab of the right edge's strip, or
- *  removed from the arrangement. */
-export type PaneState = "open" | "minimized" | "closed";
+/** Whether a pane is a row of the right column or removed from the arrangement. */
+export type PaneState = "open" | "closed";
 
-/** Every pane, in the order the right edge's strip and the Panes menu list them. */
-export const PANES: readonly PaneId[] = [TERMINAL, NOTIFICATIONS];
+/** Every pane, in the order the right column stacks them from the top and the top bar's buttons
+ *  read. */
+export const PANES: readonly PaneId[] = [LAYERS, TERMINAL, NOTIFICATIONS, HELP];
 
-/** Each pane's name, on its tab in the strip and in the commands that act on it. */
+/** Each pane's name, on its row's header and in the commands that act on it. */
 export const PANE_NAMES: Record<PaneId, string> = {
+  [LAYERS]: "Layers",
   [TERMINAL]: "Agent terminal",
   [NOTIFICATIONS]: "Notifications",
+  [HELP]: "Help",
 };
 
-/** The tab a pane is added to the right border as. The terminal renders once it is first shown and
- *  hosts its own scrolling; the notifications area renders while minimized, so opening it can focus
- *  its heading at once. Neither is dragged, so the arrangement only ever holds the right border's
- *  tabs beside the work area. */
-const PANE_TABS: Record<PaneId, IJsonTabNode> = {
-  [TERMINAL]: {
+/** The tab a pane is added to the right column as. Layers and help take the canvas's keys, so the
+ *  digits and the review keys still answer after a click on one of their rows; the terminal and the
+ *  notifications area keep keys typed in them. The terminal renders once it is first shown and
+ *  hosts its own scrolling; no tab is dragged or closed from a strip. */
+function paneTab(id: PaneId): IJsonTabNode {
+  return {
     type: "tab",
-    id: TERMINAL,
-    name: PANE_NAMES[TERMINAL],
-    component: TERMINAL,
-    contentClassName: DOCKED_PANE_CLASS,
-    enableDrag: false,
-    enableRenderOnDemand: true,
-    enableScrollbars: false,
-  },
-  [NOTIFICATIONS]: {
-    type: "tab",
-    id: NOTIFICATIONS,
-    name: PANE_NAMES[NOTIFICATIONS],
-    component: NOTIFICATIONS,
-    contentClassName: DOCKED_PANE_CLASS,
-    enableDrag: false,
-  },
-};
+    id,
+    name: PANE_NAMES[id],
+    component: id,
+    ...(id === TERMINAL || id === NOTIFICATIONS ? { contentClassName: DOCKED_PANE_CLASS } : {}),
+    ...(id === TERMINAL ? { enableRenderOnDemand: true, enableScrollbars: false } : {}),
+  };
+}
 
-/** The narrowest an open pane gets, and the share of the dock's width it may take, so the work area
- *  keeps the rest: the bounds the agent terminal held itself to in its own column. */
+/** The narrowest an open pane's column gets, and the share of the dock's width the column may
+ *  take, so the work area keeps the rest: the bounds the agent terminal held itself to. */
 export const PANE_MIN_WIDTH = 320;
 const PANE_MAX_SHARE = 0.7;
 
-/** The width a pane opens at in the default arrangement, the notifications area's own. */
+/** The lowest a pane's row gets in the column; set by eye so a row keeps its header and two lines
+ *  of its content, provisional. */
+export const PANE_MIN_HEIGHT = 96;
+
+/** The width the column opens at, the notifications area's own. */
 const PANE_DEFAULT_WIDTH = 360;
 
-/** The right border as the default arrangement holds it: split, so an open pane takes its width
- *  beside the work area; hidden while it holds no pane; taking no drop. */
-const DEFAULT_BORDER: IJsonBorderNode = {
-  type: "border",
-  location: "right",
-  borderType: "split",
-  enableAutoHide: true,
-  enableDrop: false,
-  size: PANE_DEFAULT_WIDTH,
-  minSize: PANE_MIN_WIDTH,
-  children: [],
-};
-
-/** The default arrangement: the work area alone, with no tab strip and nothing dropped into it,
- *  and the right border with both panes closed. */
-function defaultLayout(border: IJsonBorderNode = DEFAULT_BORDER): IJsonModel {
+/** The tab set a pane's row is, holding that pane's tab alone. */
+function paneSet(id: PaneId, weight?: number): IJsonTabSetNode {
   return {
-    global: { tabEnableRenderOnDemand: false },
-    borders: [border],
-    layout: {
-      type: "row",
-      children: [
-        {
-          type: "tabset",
-          enableTabStrip: false,
-          enableDrop: false,
-          enableMaximize: false,
-          children: [
-            {
-              type: "tab",
-              id: WORK,
-              name: "Work",
-              component: WORK,
-              enableClose: false,
-              enableDrag: false,
-            },
-          ],
-        },
-      ],
+    type: "tabset",
+    id: `${id}-set`,
+    children: [paneTab(id)],
+    ...(weight && { weight }),
+  };
+}
+
+/** The arrangement the dock starts from: the work area, and beside it the column of `column`'s
+ *  panes, each `[pane, weight]`, top to bottom, the column `columnWeight` to the work area's
+ *  `workWeight`. No tab set draws a tab strip, since each pane draws its own header, and none
+ *  takes a drop or maximizes. */
+function layoutOf(
+  column: [PaneId, number | undefined][] = [],
+  [workWeight, columnWeight]: [number, number] = [100, 0],
+): IJsonModel {
+  const work: IJsonTabSetNode = {
+    type: "tabset",
+    id: WORK_SET,
+    enableDeleteWhenEmpty: false,
+    weight: workWeight,
+    children: [
+      {
+        type: "tab",
+        id: WORK,
+        name: "Work",
+        component: WORK,
+      },
+    ],
+  };
+  const panes = column.map(([id, weight]) => paneSet(id, weight));
+  const side: (IJsonTabSetNode | IJsonRowNode)[] =
+    panes.length === 0
+      ? []
+      : panes.length === 1
+        ? [{ ...panes[0], weight: columnWeight }]
+        : [{ type: "row", weight: columnWeight, children: panes }];
+  return {
+    global: {
+      tabEnableRenderOnDemand: false,
+      tabEnableClose: false,
+      tabEnableDrag: false,
+      tabSetEnableTabStrip: false,
+      tabSetEnableDrop: false,
+      tabSetEnableMaximize: false,
+      tabSetMinWidth: PANE_MIN_WIDTH,
+      tabSetMinHeight: PANE_MIN_HEIGHT,
     },
+    borders: [],
+    layout: { type: "row", children: [work, ...side] },
   };
 }
 
 export function defaultDockModel(): Model {
-  return Model.fromJson(defaultLayout());
+  return Model.fromJson(layoutOf());
 }
 
-/** The default arrangement taking the place of `previous`, whose tabs it also holds (the work
- *  area's) stay mounted with their state. */
-export function resetDockModel(previous: Model): Model {
-  return Model.fromJson(defaultLayout(), previous);
-}
-
-function rightBorder(model: Model): BorderNode {
-  let border: BorderNode | undefined;
-  model.visitNodes((node) => {
-    if (node instanceof BorderNode && node.getLocation() === DockLocation.RIGHT) border = node;
-  });
-  if (border === undefined) throw new Error("the dock's arrangement holds no right border");
-  return border;
+/** The tab set of pane `id`'s row, or none while it is closed. */
+function rowOf(model: Model, id: PaneId): TabSetNode | null {
+  const parent = model.getNodeById(id)?.getParent();
+  return parent instanceof TabSetNode ? parent : null;
 }
 
 /** Where pane `id` is in `model`. */
 export function paneState(model: Model, id: PaneId): PaneState {
-  const node = model.getNodeById(id);
-  if (!(node instanceof TabNode)) return "closed";
-  return node.isSelected() ? "open" : "minimized";
+  return model.getNodeById(id) instanceof TabNode ? "open" : "closed";
 }
 
-/** Show pane `id` beside the work area: select its minimized tab, or add it to the right border
- *  when it is closed. An open pane stays open, since selecting a shown border tab minimizes it. */
+/** The open panes of `model`, top to bottom. */
+export function openPanes(model: Model): PaneId[] {
+  return PANES.filter((id) => paneState(model, id) === "open");
+}
+
+/** Show pane `id` as a row of the right column, in the column's order: above the next open pane,
+ *  below the one before it, or, while the column holds none, as the column beside the work area
+ *  at its default width. An open pane stays open. */
 export function openPane(model: Model, id: PaneId): void {
-  const state = paneState(model, id);
-  if (state === "minimized") model.doAction(Actions.selectTab(id));
-  else if (state === "closed") {
-    model.doAction(
-      Actions.addNode(PANE_TABS[id], rightBorder(model).getId(), DockLocation.CENTER, -1, true),
-    );
+  if (paneState(model, id) === "open") return;
+  const at = PANES.indexOf(id);
+  const open = openPanes(model);
+  const below = open.find((other) => PANES.indexOf(other) > at);
+  const above = open.findLast((other) => PANES.indexOf(other) < at);
+  const add = (to: string, where: DockLocation) => {
+    model.doAction(Actions.addNode(paneTab(id), to, where, -1, true));
+  };
+  if (below) add(rowOf(model, below)!.getId(), DockLocation.TOP);
+  else if (above) add(rowOf(model, above)!.getId(), DockLocation.BOTTOM);
+  else {
+    add(WORK_SET, DockLocation.RIGHT);
+    const root = model.getRootRow();
+    if (!root) return;
+    const width = root.getRect().width;
+    if (width > PANE_DEFAULT_WIDTH) {
+      model.doAction(
+        Actions.adjustWeights(root.getId(), [width - PANE_DEFAULT_WIDTH, PANE_DEFAULT_WIDTH]),
+      );
+    }
   }
 }
 
-/** Keep pane `id` as a tab of the right edge's strip when it is open; otherwise nothing. */
-export function minimizePane(model: Model, id: PaneId): void {
-  if (paneState(model, id) === "open") model.doAction(Actions.selectTab(id));
-}
-
-/** Remove pane `id` from the arrangement; a closed pane stays closed. */
+/** Remove pane `id` from the arrangement, its row's height going to the rows beside it; a closed
+ *  pane stays closed. */
 export function closePane(model: Model, id: PaneId): void {
-  if (paneState(model, id) !== "closed") model.doAction(Actions.deleteTab(id));
+  if (paneState(model, id) === "open") model.doAction(Actions.deleteTab(id));
 }
 
-/** Minimize pane `id` when it is open, and open it otherwise. */
+/** Close pane `id` when it is open, and open it otherwise. */
 export function togglePane(model: Model, id: PaneId): void {
-  if (paneState(model, id) === "open") minimizePane(model, id);
+  if (paneState(model, id) === "open") closePane(model, id);
   else openPane(model, id);
 }
 
-/** The bounds an open pane's width keeps in a dock `dockWidth` pixels wide: at least the pane's
- *  narrowest, and at most its share, leaving the work area the rest. */
-export function paneWidthBounds(dockWidth: number): { minSize: number; maxSize: number } {
-  return {
-    minSize: PANE_MIN_WIDTH,
-    maxSize: Math.max(PANE_MIN_WIDTH, Math.floor(dockWidth * PANE_MAX_SHARE)),
-  };
+/** The narrowest the work area gets in a dock `dockWidth` pixels wide: what the column's largest
+ *  share leaves it. */
+export function workMinWidth(dockWidth: number): number {
+  return Math.floor(dockWidth * (1 - PANE_MAX_SHARE));
 }
 
-/** Set the right border's bounds from the dock's measured width, bringing a pane outside them back
- *  inside; changes nothing, and tells no listener, when they already hold. */
+/** Hold the work area at least `workMinWidth` of the dock's measured width, so the column never
+ *  takes more than its share; changes nothing, and tells no listener, when it already holds. */
 export function boundPaneWidth(model: Model, dockWidth: number): void {
-  const border = rightBorder(model);
-  const { minSize, maxSize } = paneWidthBounds(dockWidth);
-  const held = border.getSize() as number;
-  const size = Math.min(Math.max(held, minSize), maxSize);
-  if (border.getMinSize() === minSize && border.getMaxSize() === maxSize && held === size) {
-    return;
-  }
-  model.doAction(Actions.updateNodeAttributes(border.getId(), { minSize, maxSize, size }));
+  const minWidth = workMinWidth(dockWidth);
+  const work = model.getNodeById(WORK_SET);
+  if (!(work instanceof TabSetNode) || work.getAttrMinWidth() === minWidth) return;
+  model.doAction(Actions.updateNodeAttributes(WORK_SET, { minWidth }));
 }
 
 /** The browser key the arrangement a person makes is kept under. */
@@ -203,75 +216,84 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).every((key) => keys.includes(key));
+const isWeight = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/** The pane a kept row holds and its weight, when it is a tab set holding one known pane's tab
+ *  alone; null otherwise. */
+function keptRow(node: unknown): [PaneId, number | undefined] | null {
+  if (!isRecord(node) || node.type !== "tabset" || !Array.isArray(node.children)) return null;
+  if (node.weight !== undefined && !isWeight(node.weight)) return null;
+  const [tab, ...others] = node.children as unknown[];
+  if (others.length || !isRecord(tab) || tab.type !== "tab") return null;
+  const pane = PANES.find((id) => id === tab.id && id === tab.component);
+  return pane === undefined ? null : [pane, node.weight];
 }
 
-/** The panes a kept border holds, in its order, when it is the right border, split and shown, with
- *  each tab a known pane at most once; null otherwise. */
-function keptPanes(border: Record<string, unknown>): PaneId[] | null {
-  if (border.type !== "border" || border.location !== "right") return null;
-  if ((border.borderType ?? "split") !== "split" || border.show === false) return null;
-  if (!Array.isArray(border.children)) return null;
-  const panes: PaneId[] = [];
-  for (const tab of border.children) {
-    if (!isRecord(tab) || tab.type !== "tab") return null;
-    const pane = PANES.find((id) => id === tab.id && id === tab.component);
-    if (pane === undefined || panes.includes(pane)) return null;
-    panes.push(pane);
-  }
-  return panes;
-}
-
-/** Whether a kept layout is the work area's tab alone, in one tabset under the root row. */
-function keptWorkAlone(layout: unknown): boolean {
-  if (!isRecord(layout) || layout.type !== "row" || !Array.isArray(layout.children)) return false;
-  const [tabset, ...others] = layout.children as unknown[];
-  if (others.length || !isRecord(tabset) || tabset.type !== "tabset") return false;
-  if (!Array.isArray(tabset.children) || tabset.children.length !== 1) return false;
-  const [work] = tabset.children as unknown[];
-  return isRecord(work) && work.type === "tab" && work.id === WORK && work.component === WORK;
+/** The column a kept layout holds, its panes in order with their weights and the work area's and
+ *  the column's weights, when the layout is the work area's tab alone in its tab set, beside at
+ *  most one column of known panes, each once, in the column's order; null otherwise. */
+function keptColumn(
+  layout: unknown,
+): { panes: [PaneId, number | undefined][]; weights: [number, number] } | null {
+  if (!isRecord(layout) || layout.type !== "row" || !Array.isArray(layout.children)) return null;
+  const [work, side, ...others] = layout.children as unknown[];
+  if (others.length || !isRecord(work) || work.type !== "tabset") return null;
+  if (!Array.isArray(work.children) || work.children.length !== 1) return null;
+  const [tab] = work.children as unknown[];
+  if (!isRecord(tab) || tab.id !== WORK || tab.component !== WORK) return null;
+  if (side === undefined) return { panes: [], weights: [100, 0] };
+  if (!isRecord(side) || !isWeight(work.weight) || !isWeight(side.weight)) return null;
+  const rows =
+    side.type === "row" && Array.isArray(side.children)
+      ? (side.children as unknown[]).map(keptRow)
+      : [keptRow(side)];
+  const panes = rows.filter((row) => row !== null);
+  const ids = panes.map(([id]) => id);
+  const ordered = ids.every((id, i) => i === 0 || PANES.indexOf(ids[i - 1]) < PANES.indexOf(id));
+  if (panes.length === 0 || panes.length !== rows.length || !ordered) return null;
+  return { panes, weights: [work.weight, side.weight] };
 }
 
 /**
- * The arrangement kept in the browser, at a start in a window `windowWidth` pixels wide: accepted
- * only when it is exactly the work area's tab alone, one right border, split and shown, holding at
- * most one tab of each known pane, no sublayout, and a pane width inside the bounds that window
- * gives; anything else, a kept value that does not parse included, starts from the default. The
- * terminal comes back minimized, so a start never opens it by itself.
+ * The arrangement kept in the browser: accepted only when it is exactly the work area's tab alone
+ * beside at most one column of known panes, each once, in the column's order, with no border and
+ * no sublayout; anything else, a kept value that does not parse included, starts from the
+ * default. The terminal comes back closed, so a start never opens it by itself.
  */
-export function startingDockModel(windowWidth: number): Model {
+export function startingDockModel(): Model {
   let kept: unknown;
   try {
     kept = JSON.parse(localStorage.getItem(ARRANGEMENT_KEY) ?? "null");
   } catch {
     return defaultDockModel();
   }
-  if (!isRecord(kept) || !onlyKeys(kept, ["global", "borders", "layout", "subLayouts"])) {
+  if (
+    !isRecord(kept) ||
+    Object.keys(kept).some((key) => !["global", "borders", "layout", "subLayouts"].includes(key))
+  ) {
     return defaultDockModel();
   }
   const { borders, layout, subLayouts } = kept;
   if (subLayouts !== undefined && !(isRecord(subLayouts) && Object.keys(subLayouts).length === 0)) {
     return defaultDockModel();
   }
-  if (!keptWorkAlone(layout) || !Array.isArray(borders) || borders.length !== 1) {
+  if (borders !== undefined && !(Array.isArray(borders) && borders.length === 0)) {
     return defaultDockModel();
   }
-  const [border] = borders as unknown[];
-  const panes = isRecord(border) ? keptPanes(border) : null;
-  if (!isRecord(border) || panes === null) return defaultDockModel();
-  const { size, selected } = border;
-  const { minSize, maxSize } = paneWidthBounds(windowWidth);
-  if (typeof size !== "number" || !Number.isFinite(size) || size < minSize || size > maxSize) {
-    return defaultDockModel();
-  }
-  const shown = typeof selected === "number" ? panes[selected] : undefined;
-  return Model.fromJson(
-    defaultLayout({
-      ...DEFAULT_BORDER,
-      size,
-      selected: shown === undefined || shown === TERMINAL ? -1 : panes.indexOf(shown),
-      children: panes.map((id) => PANE_TABS[id]),
-    }),
-  );
+  const column = keptColumn(layout);
+  if (column === null) return defaultDockModel();
+  const panes = column.panes.filter(([id]) => id !== TERMINAL);
+  return Model.fromJson(layoutOf(panes, panes.length ? column.weights : [100, 0]));
 }
+
+/** The id of pane `id`'s heading, which takes the keyboard when the pane is opened. */
+export const paneHeadingId = (id: PaneId): string => `${id}-heading`;
+
+/** Take the keyboard to pane `id`'s heading once the pane is drawn. */
+export function focusPane(id: PaneId): void {
+  requestAnimationFrame(() => document.getElementById(paneHeadingId(id))?.focus());
+}
+
+/** The id of the top bar's button opening and closing pane `id`. */
+export const paneButtonId = (id: PaneId): string => `${id}-pane-button`;
