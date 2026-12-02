@@ -117,11 +117,26 @@ ingest_images(source="<raw folder or glob>")
   image or `.bandgroup` manifest, refuses the whole call, naming both sides; re-ingesting
   the exact same file already placed is the one exception, skipped and reported in
   `skipped_collisions`. A source `.bandgroup` file that will not read refuses the whole call
-  before anything is copied or moved, as a raised tool error naming that file. Relay the manifest to the human: its `files` (each with its date,
-  which names its bucket) and `skipped_collisions`, especially a refusal, many files in the undated bucket
-  (their dates may need stating), and each `unreadable` date, which separates files whose
-  container could not be read at all from files that simply state no date.
-  Every admitted file is ingested either way; the date never gates ingestion.
+  before anything is copied or moved, as a raised tool error naming that file.
+- Copies no photograph that will not read: each photograph (a file decoded through Pillow, not
+  a TIFF, an array container or a band group's manifest or member) is decoded before it is
+  copied, and one that will not decode is copied nowhere and named in `refused` with its
+  reason, which asks for a readable copy of the original, or names a missing decoder when the
+  environment has none for its extension. A file of an extension the platform does not read is
+  named in `refused` too, and a file that could not be read at all (missing, held by another
+  program, denied) in `errors`; the rest of the batch is copied. When nothing is copied, the
+  call answers an error naming every refusal and failure, and leaves no audit line.
+- Relay the manifest to the human: its `files` (each with its date, which names its bucket),
+  `skipped_collisions`, `refused` and `errors`, especially a refusal, many files in the
+  undated bucket (their dates may need stating), and each `unreadable` date, which separates
+  files whose date could not be read from files that simply state no date. Every file the call
+  copies is copied whatever its date; the date never gates ingestion.
+
+A photograph that goes bad after ingest is met where it is read: `run_inference` over a capture
+reads every photograph's header before predicting anything and names each that will not read in
+one error, and one whose pixels fail during the pass is named the same way, with nothing
+published. `propose_annotations`, `import_coco`, `import_labels`, `score_predictions` and a
+`run_inference` raster pass over it answer the same sentence naming it.
 
 `ingest_images` does not annotate, split, choose a task, or write `subjects.json`; the
 next steps do. After it, `inspect_project` reports the capture dates and image count.
@@ -233,5 +248,5 @@ dir, keeping the project's id, round-tripping back to an `inspect_project`-visib
 training run started for a project keeps writing to that project whatever the GUI opens
 meanwhile.
 
-`ingest_images` leaves one audit line per act and copies by default, so ingestion never moves a
-source image.
+`ingest_images` leaves one audit line per act that copies, moves or skips a file, none for one
+that answers an error, and copies by default, so ingestion never moves a source image.
