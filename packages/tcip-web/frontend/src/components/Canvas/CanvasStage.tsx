@@ -83,9 +83,11 @@ export function CanvasStage(props: CanvasStageProps) {
   // Track wrapper size: measure synchronously on mount too, so the first fit uses the real
   // canvas size immediately rather than waiting a frame for the ResizeObserver.
   useEffect(() => {
-    if (!wrapper.current) return;
+    // The element itself, since a measure the observer queued may run after unmount clears the ref.
+    const el = wrapper.current;
+    if (!el) return;
     const measure = () => {
-      const r = wrapper.current!.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
       const w = Math.floor(r.width);
       const h = Math.floor(r.height);
       // An unchanged size keeps its object, so a repeated measure re-renders nothing.
@@ -95,7 +97,7 @@ export function CanvasStage(props: CanvasStageProps) {
     };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(wrapper.current);
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
