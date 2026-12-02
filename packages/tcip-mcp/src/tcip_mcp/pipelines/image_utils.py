@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable, Container, Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,7 +32,9 @@ __all__ = [
     "ImageNotNamedError",
     "ImagesUncounted",
     "LogicalImageError",
+    "UnreadPhotograph",
     "UnreadableBandGroupError",
+    "UnreadablePhotographError",
     "bucket_logical_identities",
     "image_count",
     "image_dimensions",
@@ -55,9 +58,55 @@ __all__ = [
 class LogicalImageError(Exception):
     """A failed logical-image resolution of a path, or a failed enumeration of a folder.
 
-    The resolver (:func:`resolve_image_paths`) and the enumerator (:func:`list_logical_images`)
-    refuse only through its subclasses, none of which is a builtin error.
+    A photograph that will not read is one too (:class:`UnreadablePhotographError`). The
+    resolver (:func:`resolve_image_paths`) and the enumerator (:func:`list_logical_images`) refuse
+    only through its subclasses, none of which is a builtin error.
     """
+
+
+@dataclass(frozen=True)
+class UnreadPhotograph:
+    """One photograph that will not read: its file, why, and whether a decoder for it is installed.
+
+    ``decoder_installed`` is ``False`` for a file whose extension no installed decoder reads,
+    which a readable copy of it would not cure.
+    """
+
+    path: Path
+    cause: str
+    decoder_installed: bool
+
+
+class UnreadablePhotographError(LogicalImageError):
+    """Photographs that will not read, each named with its cause in one sentence.
+
+    The sentence ends by asking for a readable copy of the original where a decoder for the file
+    is installed.
+    """
+
+    def __init__(self, photographs: Sequence[UnreadPhotograph]) -> None:
+        """Hold ``photographs``, at least one, and name them all in the error's sentence."""
+        self.photographs = tuple(photographs)
+        super().__init__(_unreadable_sentence(self.photographs))
+
+
+def _unreadable_sentence(photographs: Sequence[UnreadPhotograph]) -> str:
+    """Return the one sentence naming each of ``photographs`` with its cause."""
+    if len(photographs) == 1:
+        (one,) = photographs
+        said = f"The photograph at {one.path} could not be read ({one.cause})"
+        advice = "replace it with a readable copy of the original"
+    else:
+        named = [f"{p.path} ({p.cause})" for p in photographs]
+        said = f"The photographs at {', '.join(named[:-1])} and {named[-1]} could not be read"
+        advice = (
+            "replace each with a readable copy of the original"
+            if all(p.decoder_installed for p in photographs)
+            else "replace each damaged one with a readable copy of the original"
+        )
+    if not any(p.decoder_installed for p in photographs):
+        return f"{said}."
+    return f"{said}; {advice}."
 
 
 class ImageNotNamedError(LogicalImageError):

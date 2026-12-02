@@ -14,14 +14,17 @@ exactly as it sits on disk.
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import os
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Self
+from typing import IO, TYPE_CHECKING, Any, Protocol, Self
 
 import numpy as np
 
@@ -730,6 +733,65 @@ def _photo_facts(image: PILImage) -> tuple[int, tuple[int, int]]:
     return len(image.getbands()), oriented_size(image)
 
 
+def _unread(path: Path, cause: str, *, decoder_installed: bool) -> Exception:
+    """Return the :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` of ``path``."""
+    from tcip_mcp.pipelines.image_utils import (
+        UnreadablePhotographError,
+        UnreadPhotograph,
+    )
+
+    return UnreadablePhotographError(
+        [UnreadPhotograph(path, cause, decoder_installed)]
+    )
+
+
+def _opened_photograph(path: Path, file: Path | IO[bytes]) -> PILImage:
+    """Return the photograph at ``path`` as ``PIL.Image.open`` identifies ``file``, undecoded.
+
+    ``file`` is the photograph's own file or its bytes held in memory. Pillow's own refusal, an
+    ``OSError`` carrying no ``errno``, raises
+    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path``; once
+    identification has failed, a ``path`` whose extension no installed decoder reads is named
+    for that. An ``OSError`` carrying an ``errno`` (the file missing, held or denied) propagates.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        return Image.open(file)
+    except OSError as exc:
+        if exc.errno is not None:
+            raise
+        ext = path.suffix.lower()
+        if ext not in Image.registered_extensions():
+            raise _unread(
+                path,
+                f"no decoder for {ext} files is installed in this environment",
+                decoder_installed=False,
+            ) from exc
+        cause = (
+            "Pillow recognizes no image format in its bytes"
+            if isinstance(exc, UnidentifiedImageError)
+            else str(exc)
+        )
+        raise _unread(path, cause, decoder_installed=True) from exc
+
+
+@contextmanager
+def _decoding(path: Path) -> Iterator[None]:
+    """Raise a decode of the photograph at ``path`` that Pillow refuses as unreadable.
+
+    An ``OSError`` carrying no ``errno`` raised inside becomes
+    :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming ``path``; one
+    carrying an ``errno`` propagates.
+    """
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno is not None:
+            raise
+        raise _unread(path, str(exc), decoder_installed=True) from exc
+
+
 class PhotographicSource(_ClosableSource):
     """A whole photographic frame decoded through PIL.
 
@@ -1125,9 +1187,7 @@ class SourceHeader:
         off a header read of their own, the file closed once it is read.
         """
         if self._photo_read is None:
-            from PIL import Image
-
-            with Image.open(self.path) as image:
+            with _opened_photograph(self.path, self.path) as image:
                 self._photo_read = _photo_facts(image)
         return self._photo_read
 
@@ -1320,7 +1380,8 @@ class SourceHeader:
         TIFF or photograph the reader opens itself. ``num_channels`` routes (which PIL mode a
         photograph decodes in, which axis order a numpy/TIFF array carries) and is never checked
         against the file. A photograph at a count PIL has no mode for raises ``ValueError`` naming
-        the containers that carry band data.
+        the containers that carry band data, and one Pillow cannot open or decode raises
+        :class:`~tcip_mcp.pipelines.image_utils.UnreadablePhotographError` naming it.
         """
         reader = self.windowed(num_channels)
         if reader is not None:
@@ -1335,9 +1396,24 @@ class SourceHeader:
                 _array_layout(self.array.shape, num_channels, self.path),
             )
         self._refuse_unless_photographic(num_channels)
-        from PIL import Image
+        return self._decoded(self.path, num_channels)
 
-        with Image.open(self.path) as image:
+    def decode_photograph(self, data: bytes) -> RasterSource:
+        """Decode the photograph from ``data``, its file's bytes as the caller read them.
+
+        It is decoded at :attr:`route_channels`, as :meth:`open_at_route_count` decodes the file,
+        and refuses as :meth:`open` refuses, naming the photograph's path.
+        """
+        return self._decoded(io.BytesIO(data), self.route_channels)
+
+    def _decoded(
+        self, file: Path | IO[bytes], num_channels: int
+    ) -> PhotographicSource:
+        """Decode the photograph ``file`` holds at ``num_channels``, keeping its header facts."""
+        with (
+            _opened_photograph(self.path, file) as image,
+            _decoding(self.path),
+        ):
             self._photo_read = _photo_facts(image)
             return PhotographicSource(image, num_channels)
 
