@@ -13,7 +13,7 @@ Multi-stage training for transfer learning:
 stages:
   - freeze_to: -1    # Freeze entire backbone, train head only
     rationale: ...
-  - freeze_to: 2     # Freeze the first 2 backbone stages
+  - freeze_to: 2     # Freeze the stem and the first 2 stages the backbone returns
     rationale: ...
   - freeze_to: 0     # Full fine-tuning
     rationale: ...
@@ -29,9 +29,12 @@ states its own freeze depth, its `rationale` and, optionally, its own
 `gradient_accumulation_steps`. A nonzero `freeze_to` freezes through the model's own
 `freeze_backbone(stage)`, a negative one up to the `num_stages` its `backbone` declares; a model
 exposing neither is refused by name rather than trained unfrozen, and a non-decreasing trainable
-set is enforced across stages. While a stage freezes layers through the platform's
-`BackboneWrapper`, those layers' weights and stored statistics do not change, until a stage of
-`freeze_to: 0` releases them; a model that freezes by its own means owes the same.
+set is enforced across stages. Through the platform's `BackboneWrapper`, a depth of N freezes
+the stem and the first N stages the backbone returns (a timm model's `out_indices` choose which
+those are), and every layer that runs before the Nth of them. While a stage freezes layers that
+way, those layers' weights and stored statistics do not change, until a stage of `freeze_to: 0`
+releases them, and dropout and drop-path inside them keep the mode training gives them; a model
+that freezes by its own means owes the same.
 Learning rate is not per-stage: the top-level `optimizer` block's
 `backbone_lr`/`head_lr` are stated for the first stage's target effective batch (a per-stage `lr`
 key is refused by name). The model's own `get_param_groups(backbone_lr, head_lr)` places them

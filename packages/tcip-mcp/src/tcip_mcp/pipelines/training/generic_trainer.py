@@ -838,11 +838,11 @@ def apply_stage_freeze(
 
     ``freeze_to``: ``0`` trains everything, first releasing the model's own freeze through
     ``freeze_backbone(0)`` where it exposes one; ``<0`` freezes every stage the model's
-    ``backbone`` declares (``num_stages``); ``>0`` freezes up to that stage, each through the
-    model's own ``freeze_backbone``. Refuses (``ValueError``) a nonzero ``freeze_to`` over a model
-    exposing no ``freeze_backbone``, and a negative one over a backbone declaring no
-    ``num_stages``. With ``prev_trainable`` given, an unfreeze that shrinks the trainable set
-    raises (``RuntimeError``).
+    ``backbone`` declares (``num_stages``); ``>0`` freezes the stem and that many of the
+    backbone's returned stages, each through the model's own ``freeze_backbone``. Refuses
+    (``ValueError``) a nonzero ``freeze_to`` over a model exposing no ``freeze_backbone``, and a
+    negative one over a backbone declaring no ``num_stages``. With ``prev_trainable`` given, an
+    unfreeze that shrinks the trainable set raises (``RuntimeError``).
     """
     freeze_backbone = getattr(model, "freeze_backbone", None)
     if not freeze_to:

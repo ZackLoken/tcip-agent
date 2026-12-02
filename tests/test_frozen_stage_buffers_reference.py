@@ -61,17 +61,24 @@ def test_a_stage_freezing_the_backbone_returns_its_whole_state_unchanged(
 def test_a_stage_freezing_the_first_stages_holds_their_statistics_alone(
     tmp_path: Path,
 ) -> None:
-    """A stage freezing up to backbone stage 2 holds the first stage's statistics, not the last two.
+    """A stage freezing the stem and the first two returned stages holds theirs, not the last two.
 
-    The ResNet-18's ``layer1`` is a stage the freeze covers and ``layer3`` and ``layer4`` are
-    stages it leaves training: after the stage every ``layer1`` statistic equals its initial
-    tensor and every ``layer3`` and ``layer4`` statistic differs from its own.
+    The ResNet-18 returns ``layer1`` to ``layer4`` and its stem is ``conv1`` and ``bn1``: the
+    stem, ``layer1`` and ``layer2`` are what depth 2 freezes and ``layer3`` and ``layer4`` are
+    what it leaves training. After the stage every statistic under the stem, ``layer1`` and
+    ``layer2`` equals its initial tensor and every ``layer3`` and ``layer4`` statistic differs
+    from its own.
     """
     ctx, initial = opened(tmp_path, [stage(2)])
-    frozen = _statistics(initial, "backbone.model.layer1")
+    frozen = [
+        n
+        for under in ("bn1", "layer1", "layer2")
+        for n in _statistics(initial, f"backbone.model.{under}")
+    ]
     training = _statistics(initial, "backbone.model.layer3") + _statistics(
         initial, "backbone.model.layer4"
     )
+    assert any(".bn1." in n for n in frozen)
     assert frozen and training
 
     trained(ctx)

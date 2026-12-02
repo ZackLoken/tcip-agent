@@ -311,17 +311,34 @@ from tcip_mcp.pipelines.components.necks import FPN, GlobalAvgPoolNeck
 from tcip_mcp.pipelines.eval_output import compose
 
 
-def _resnet18(in_chans: int = 3) -> BackboneWrapper:
+def timm_backbone(
+    name: str,
+    *,
+    out_indices: tuple[int, ...],
+    in_chans: int = 3,
+    **model_kwargs: object,
+) -> BackboneWrapper:
+    """Wrap timm's ``name`` untrained, as a feature extractor returning the stages ``out_indices``.
+
+    ``model_kwargs`` pass to ``timm.create_model``.
+    """
     import timm
 
     m = timm.create_model(
-        "resnet18",
+        name,
         pretrained=False,
         features_only=True,
-        out_indices=(1, 2, 3, 4),
+        out_indices=out_indices,
         in_chans=in_chans,
+        **model_kwargs,
     )
     return BackboneWrapper(m, m.feature_info.channels())
+
+
+def _resnet18(in_chans: int = 3) -> BackboneWrapper:
+    return timm_backbone(
+        "resnet18", out_indices=(1, 2, 3, 4), in_chans=in_chans
+    )
 
 
 class BespokeComposed(_FreezesBackbone, nn.Module):

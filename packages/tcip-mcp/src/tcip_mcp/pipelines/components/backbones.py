@@ -92,20 +92,27 @@ class BackboneWrapper(nn.Module):
         return dict(zip(keys, feats))
 
     def freeze_to(self, stage: int) -> None:
-        """Freeze every layer up to (exclusive) *stage*, its weights and its stored statistics.
+        """Freeze the stem and the first *stage* returned stages, their weights and statistics.
 
-        ``stage=0`` freezes nothing; ``stage=self.num_stages`` freezes the entire backbone. A
-        frozen layer's parameters stop taking gradients, and each module under it that directly
-        owns a buffer is held in evaluation mode, through this call and every later ``train()``,
-        so its running statistics stay as they were; every other frozen module keeps the mode
-        ``train()`` gives it. The layers a previous call froze are released.
+        ``stage=0`` freezes nothing; ``stage >= self.num_stages`` freezes the entire backbone.
+        A backbone that names the layers it returns in forward order (a ``return_layers``
+        mapping, as timm's ``features_only`` models and torchvision's ``IntermediateLayerGetter``
+        carry) freezes every child up to and including the ``stage``-th returned one, so the
+        stem and any layer before a returned stage are frozen with it. Any other backbone freezes
+        ``stage / num_stages`` of its children, or of a sole ``ModuleList``'s entries.
+
+        A frozen layer's parameters stop taking gradients, and each module under it that directly
+        owns a buffer is held in evaluation mode, itself alone, through this call and every later
+        ``train()``, so its running statistics stay as they were; every other frozen module,
+        dropout and drop-path among them, keeps the mode ``train()`` gives it. The layers a
+        previous call froze are released.
         """
         if stage <= 0:
             frozen: list[nn.Module] = []
         elif stage >= self.num_stages:
             frozen = [self.model]
-        elif hasattr(self.model, "feature_info"):
-            frozen = _timm_stage_modules(self.model, stage)
+        elif hasattr(self.model, "return_layers"):
+            frozen = _returned_stage_modules(self.model, stage)
         else:
             frozen = _sequential_fraction_modules(
                 self.model, stage, self.num_stages
@@ -127,28 +134,29 @@ class BackboneWrapper(nn.Module):
     def train(self, mode: bool = True) -> BackboneWrapper:
         """Set the training mode as ``nn.Module.train`` does, the frozen buffer owners held in eval.
 
+        Each held module alone is set to evaluation mode; the modules beneath it keep ``mode``.
         Returns this wrapper.
         """
         super().train(mode)
         for module in self._held:
-            module.eval()
+            module.training = False
         return self
 
 
-def _timm_stage_modules(model: nn.Module, freeze_to: int) -> list[nn.Module]:
-    """Return the submodules of a timm backbone up to a feature stage index.
+def _returned_stage_modules(model: nn.Module, stage: int) -> list[nn.Module]:
+    """Return the children of ``model`` up to and including its ``stage``-th returned one.
 
-    A submodule is returned when its qualified name begins with the ``module`` named by one of
-    the first ``freeze_to`` entries of the model's ``feature_info``.
+    ``model.return_layers`` names the children whose outputs the model returns; the children are
+    taken in forward order, which is the order they are registered in, so the stem and any layer
+    between two returned stages come with the stage that follows them.
     """
-    # feature_info's shape is a timm runtime detail nn.Module's stub cannot see.
-    fi = cast(Any, model.feature_info)
-    prefixes = tuple(fi[i]["module"] for i in range(min(freeze_to, len(fi))))
-    return [
-        module
-        for name, module in model.named_modules()
-        if name.startswith(prefixes)
+    # return_layers is a runtime attribute of the feature extractors nn.Module's stub cannot see.
+    returned = cast(Any, model).return_layers
+    children = list(model.named_children())
+    last = [i for i, (name, _) in enumerate(children) if name in returned][
+        stage - 1
     ]
+    return [module for _, module in children[: last + 1]]
 
 
 def _sequential_fraction_modules(

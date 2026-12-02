@@ -95,9 +95,9 @@ class _Reference(nn.Module):
         return self.head(self.backbone(x)[-1].mean((2, 3)))
 
 
-def _trained(
-    build: Callable[[], nn.Module],
-    freeze: Callable[[nn.Module, int], object],
+def _trained[M: nn.Module](
+    build: Callable[[], M],
+    freeze: Callable[[M, int], object],
 ) -> tuple[dict[str, torch.Tensor], list[list[bool]]]:
     """Train the model ``build`` makes over :data:`STAGES`, each frozen by ``freeze``.
 
@@ -124,9 +124,9 @@ def _trained(
     return model.state_dict(), modes
 
 
-def _by_requires_grad(model: nn.Module, stage: int) -> None:
+def _by_requires_grad(model: _Reference, stage: int) -> None:
     """Freeze ``model`` at ``stage`` through its own ``freeze_backbone``, nothing else."""
-    model.freeze_backbone(stage)  # type: ignore[operator]
+    model.freeze_backbone(stage)
 
 
 @pytest.mark.parametrize(
