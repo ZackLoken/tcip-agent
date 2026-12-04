@@ -67,11 +67,16 @@ class _Headed(nn.Module):
 
 
 def _frozen_and_stepped(model: _Headed, depth: int) -> None:
-    """Freeze ``model`` to ``depth`` and take :data:`STEPS` SGD steps over one batch.
+    """Freeze ``model`` to ``depth`` and take :data:`STEPS` steps (:func:`_stepped`)."""
+    apply_stage_freeze(model, depth)
+    _stepped(model)
+
+
+def _stepped(model: _Headed) -> None:
+    """Take :data:`STEPS` SGD steps over one batch on ``model``'s trainable parameters.
 
     The model is put in training mode before each step, as a train loop does.
     """
-    apply_stage_freeze(model, depth)
     optimizer = torch.optim.SGD(
         [p for p in model.parameters() if p.requires_grad], lr=0.1
     )
@@ -202,6 +207,32 @@ def test_a_wholly_frozen_evonorm_backbone_keeps_every_buffer_it_held() -> None:
 
     after = _buffers(model.backbone)
     assert [n for n in initial if not torch.equal(after[n], initial[n])] == []
+
+
+def test_a_state_loaded_after_the_freeze_is_the_state_held() -> None:
+    """Buffers loaded into a wholly frozen EvoNorm-B0 backbone after its freeze hold through steps.
+
+    The trainer loads a stage's starting state after the stage's freeze. Every ``running_var`` is
+    loaded as 2.0 after the freeze, and after :data:`STEPS` training-mode steps each still holds
+    2.0, the value it was loaded with, not the value it held at the freeze.
+    """
+    torch.manual_seed(0)
+    model = _evonorm_resnet()
+    apply_stage_freeze(model, FREEZE_BACKBONE)
+    loaded = {
+        name: torch.full_like(tensor, 2.0)
+        if name.endswith("running_var")
+        else tensor
+        for name, tensor in model.backbone.state_dict().items()
+    }
+    model.backbone.load_state_dict(loaded)
+    names = [n for n in loaded if n.endswith("running_var")]
+    assert names
+
+    _stepped(model)
+
+    after = _buffers(model.backbone)
+    assert [n for n in names if not torch.equal(after[n], loaded[n])] == []
 
 
 def test_a_released_evonorm_backbone_updates_its_statistics_again() -> None:

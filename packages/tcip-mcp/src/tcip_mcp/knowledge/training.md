@@ -27,19 +27,20 @@ A stage carries no epoch count (a stage stating `epochs` is refused by name): it
 the stop rule below ends it, or until a horizon-bound schedule reaches its horizon. Each stage
 states its own freeze depth, its `rationale` and, optionally, its own
 `gradient_accumulation_steps`. A nonzero `freeze_to` freezes through the model's own
-`freeze_backbone(stage)`, a negative one up to the `num_stages` its `backbone` declares; a model
-exposing neither is refused by name rather than trained unfrozen, and a non-decreasing trainable
-set is enforced across stages.
+`freeze_backbone(stage)`, a negative one at the `num_stages` its `backbone` declares; a model
+exposing neither is refused by name rather than trained unfrozen. A `freeze_to` of 0 first calls
+`freeze_backbone(0)` where the model exposes one, so the model releases its own freeze, then makes
+every parameter trainable. A non-decreasing trainable set is enforced across stages.
 
-Through the platform's `BackboneWrapper`, a negative depth or one of at least its `num_stages`
-freezes the whole backbone, and a depth between them covers a leading part found by position, not
-by the stages the backbone returns. Over a timm model a depth of N freezes the layers named by
-the first N entries of its `feature_info`, which lists every feature the model records and not
-only those its `out_indices` return; any other wrapped module freezes N over `num_stages` of its
-children, or of a sole `ModuleList`'s entries. A partial depth can therefore freeze other layers
-than N returned stages, or none: as one example, timm's ResNet-18 returning `layer1` to `layer4`
-freezes nothing at depth 1 and only `layer1` at depth 2. What a depth froze is read from the
-parameters' `requires_grad` on the built model.
+Through the platform's `BackboneWrapper`, a depth of at least its `num_stages`, which a stage's
+negative `freeze_to` becomes, freezes the whole backbone, and a depth between 0 and `num_stages`
+covers a leading part found by position, not by the stages the backbone returns. Over a timm
+model a depth of N freezes the layers named by the first N entries of its `feature_info`, which
+lists every feature the model records and not only those its `out_indices` return; any other
+wrapped module freezes N over `num_stages` of its children, or of a sole `ModuleList`'s entries. A
+partial depth can therefore freeze other layers than N returned stages, or none: as one example,
+timm's ResNet-18 returning `layer1` to `layer4` freezes nothing at depth 1 and only `layer1` at
+depth 2. What a depth froze is read from the parameters' `requires_grad` on the built model.
 
 While a stage freezes layers through the wrapper, nothing stored in them changes until a later
 stage of a shallower depth releases them, `freeze_to: 0` releasing all. Their weights take no
