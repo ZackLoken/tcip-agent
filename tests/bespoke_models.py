@@ -311,17 +311,34 @@ from tcip_mcp.pipelines.components.necks import FPN, GlobalAvgPoolNeck
 from tcip_mcp.pipelines.eval_output import compose
 
 
-def _resnet18(in_chans: int = 3) -> BackboneWrapper:
+def timm_backbone(
+    name: str,
+    *,
+    out_indices: tuple[int, ...],
+    in_chans: int = 3,
+    **model_kwargs: object,
+) -> BackboneWrapper:
+    """Wrap timm's ``name`` untrained, as a feature extractor returning the stages ``out_indices``.
+
+    ``model_kwargs`` pass to ``timm.create_model``.
+    """
     import timm
 
     m = timm.create_model(
-        "resnet18",
+        name,
         pretrained=False,
         features_only=True,
-        out_indices=(1, 2, 3, 4),
+        out_indices=out_indices,
         in_chans=in_chans,
+        **model_kwargs,
     )
     return BackboneWrapper(m, m.feature_info.channels())
+
+
+def _resnet18(in_chans: int = 3) -> BackboneWrapper:
+    return timm_backbone(
+        "resnet18", out_indices=(1, 2, 3, 4), in_chans=in_chans
+    )
 
 
 class BespokeComposed(_FreezesBackbone, nn.Module):
@@ -663,6 +680,34 @@ def build_bespoke_classifier(
         bb,
         neck,
         ClassificationHead(neck.out_channels, num_classes, dropout=dropout),
+        image_mean,
+        image_std,
+    )
+
+
+class _RefusesAnyFreeze(BespokeComposed):
+    """A :class:`BespokeComposed` whose ``freeze_backbone`` raises whatever stage it is given."""
+
+    def freeze_backbone(self, to_stage: int) -> None:
+        raise RuntimeError(
+            f"this model takes no freeze (freeze_backbone({to_stage}))"
+        )
+
+
+def build_classifier_refusing_any_freeze(
+    *,
+    num_classes: int,
+    image_mean: list[float],
+    image_std: list[float],
+    in_chans: int = 3,
+) -> _RefusesAnyFreeze:
+    """Build :func:`build_bespoke_classifier`'s layers with a ``freeze_backbone`` that raises."""
+    bb = _resnet18(in_chans)
+    neck = GlobalAvgPoolNeck(bb.out_channels)
+    return _RefusesAnyFreeze(
+        bb,
+        neck,
+        ClassificationHead(neck.out_channels, num_classes),
         image_mean,
         image_std,
     )
