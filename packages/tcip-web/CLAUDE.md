@@ -215,6 +215,8 @@ them.
     everything a person can, except where the operating contract requires a person.
   - The application states its own state on the screen. The agent speaks when it is asked
     something, and is never asked to greet anyone or introduce itself.
+  - The owner: "nothing should be shown for a project type that it's not relevant to or a mode it's
+    not relevant to or a task that it's not relevant to."
 
 ## The window's layout
 
