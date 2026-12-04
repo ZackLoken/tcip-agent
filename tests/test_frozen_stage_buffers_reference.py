@@ -16,12 +16,14 @@ pytest.importorskip("torchvision")
 
 from tests._frozen_stage_fixtures import (  # noqa: E402
     FREEZE_BACKBONE,
+    classifier_config,
     opened,
     trained,
     unequal,
     weights_of,
 )
 from tests._training_values import stage  # noqa: E402
+from tests.tiny_trainer_fixtures import run_context  # noqa: E402
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -30,6 +32,8 @@ if TYPE_CHECKING:
 
 STATISTICS = ("running_mean", "running_var", "num_batches_tracked")
 """The name endings of a batch-norm layer's buffers."""
+REFUSING_CLASSIFIER = "bespoke_models:build_classifier_refusing_any_freeze"
+"""A ``model_source`` builder of the classifier whose ``freeze_backbone`` raises when called."""
 
 
 def _statistics(initial: dict[str, torch.Tensor], under: str) -> list[str]:
@@ -56,6 +60,19 @@ def test_a_stage_freezing_the_backbone_returns_its_whole_state_unchanged(
     after = weights_of(ctx.run_dir / "model_final.pt")
 
     assert unequal(backbone, after, initial) == []
+
+
+def test_a_model_that_takes_no_freeze_trains_through_a_stage_freezing_nothing(
+    tmp_path: Path,
+) -> None:
+    """A run of one stage at ``freeze_to`` 0 completes over a model refusing ``freeze_backbone``.
+
+    No stage froze anything, so the run never calls into the model's ``freeze_backbone``.
+    """
+    config = classifier_config(tmp_path, [stage(0)])
+    config["model_source"]["builder"] = REFUSING_CLASSIFIER
+
+    trained(run_context(tmp_path, config))
 
 
 def test_a_stage_unfreezing_the_backbone_lets_its_statistics_move_again(

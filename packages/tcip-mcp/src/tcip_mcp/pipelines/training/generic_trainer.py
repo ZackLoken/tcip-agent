@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from torch.utils.data import DataLoader
 
 from tcip_mcp.experiments import BATCH_LOSS_KEY
+from tcip_mcp.pipelines.components.backbones import BackboneWrapper
 from tcip_mcp.pipelines.data.datasets import (
     indexed_sample_keys,
     instance_targets,
@@ -836,18 +837,19 @@ def apply_stage_freeze(
 ) -> int:
     """Apply a stage's progressive-unfreeze policy and return the resulting trainable-param count.
 
-    ``freeze_to``: ``0`` trains everything, first releasing the model's own freeze through
-    ``freeze_backbone(0)`` where it exposes one; ``<0`` freezes every stage the model's
-    ``backbone`` declares (``num_stages``); ``>0`` freezes to that depth, each through the
-    model's own ``freeze_backbone``. Refuses (``ValueError``) a nonzero ``freeze_to`` over a
-    model exposing no ``freeze_backbone``, and a negative one over a backbone declaring no
-    ``num_stages``. With ``prev_trainable`` given, an unfreeze that shrinks the trainable set
-    raises (``RuntimeError``).
+    ``freeze_to``: ``0`` trains everything, releasing each ``BackboneWrapper`` in the model from
+    its freeze (``freeze_to(0)``) and calling no ``freeze_backbone``; ``<0`` freezes every stage
+    the model's ``backbone`` declares (``num_stages``); ``>0`` freezes to that depth, each
+    through the model's own ``freeze_backbone``. Refuses (``ValueError``) a nonzero
+    ``freeze_to`` over a model exposing no ``freeze_backbone``, and a negative one over a
+    backbone declaring no ``num_stages``. With ``prev_trainable`` given, an unfreeze that shrinks
+    the trainable set raises (``RuntimeError``).
     """
     freeze_backbone = getattr(model, "freeze_backbone", None)
     if not freeze_to:
-        if freeze_backbone is not None:
-            freeze_backbone(0)
+        for module in model.modules():
+            if isinstance(module, BackboneWrapper):
+                module.freeze_to(0)
         for p in model.parameters():
             p.requires_grad = True
     elif freeze_backbone is None:

@@ -685,6 +685,34 @@ def build_bespoke_classifier(
     )
 
 
+class _RefusesAnyFreeze(BespokeComposed):
+    """A :class:`BespokeComposed` whose ``freeze_backbone`` raises whatever stage it is given."""
+
+    def freeze_backbone(self, to_stage: int) -> None:
+        raise RuntimeError(
+            f"this model takes no freeze (freeze_backbone({to_stage}))"
+        )
+
+
+def build_classifier_refusing_any_freeze(
+    *,
+    num_classes: int,
+    image_mean: list[float],
+    image_std: list[float],
+    in_chans: int = 3,
+) -> _RefusesAnyFreeze:
+    """Build :func:`build_bespoke_classifier`'s layers with a ``freeze_backbone`` that raises."""
+    bb = _resnet18(in_chans)
+    neck = GlobalAvgPoolNeck(bb.out_channels)
+    return _RefusesAnyFreeze(
+        bb,
+        neck,
+        ClassificationHead(neck.out_channels, num_classes),
+        image_mean,
+        image_std,
+    )
+
+
 class FractionalOrdinalHead(OrdinalHead):
     """The shipped ordinal head emitting each rank :data:`SHORTFALL` below its integer count.
 

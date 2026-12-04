@@ -28,9 +28,10 @@ the stop rule below ends it, or until a horizon-bound schedule reaches its horiz
 states its own freeze depth, its `rationale` and, optionally, its own
 `gradient_accumulation_steps`. A nonzero `freeze_to` freezes through the model's own
 `freeze_backbone(stage)`, a negative one at the `num_stages` its `backbone` declares; a model
-exposing neither is refused by name rather than trained unfrozen. A `freeze_to` of 0 first calls
-`freeze_backbone(0)` where the model exposes one, so the model releases its own freeze, then makes
-every parameter trainable. A non-decreasing trainable set is enforced across stages.
+exposing neither is refused by name rather than trained unfrozen. A `freeze_to` of 0 makes every
+parameter trainable and releases each `BackboneWrapper` in the model from its freeze; it calls no
+`freeze_backbone`, so a hold a model keeps by its own means is not released by the stage. A
+non-decreasing trainable set is enforced across stages.
 
 Through the platform's `BackboneWrapper`, a depth of at least its `num_stages`, which a stage's
 negative `freeze_to` becomes, freezes the whole backbone, and a depth between 0 and `num_stages`
