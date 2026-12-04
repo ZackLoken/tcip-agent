@@ -33,11 +33,6 @@ every route.
 - The owner: "you ask me too many questions. consult your advisor more for unconsequentional
   quetsions." A message to the owner is short: what merged and what a person using the
   application now gets, and what needs the owner.
-- The owner: "the brief is your work order." And: "saccrificing quality or skipping the defined
-  processes/tools/workflows established are not an option".
-- The owner, of how a screen is shown for a look: "yes why would we not start from the most recent
-  version of GUI?" And: "at the very least use an artifact but I would prefer a separate branch tbh
-  on a scratch server". And: "use frontend design skill."
 
 ## Invariants for platform code
 
