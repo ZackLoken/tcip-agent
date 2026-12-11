@@ -10,8 +10,10 @@ What binds only the frontend's files is in `frontend/CLAUDE.md`.
 - A path a route reads out of the platform's own records, such as a selection directory a run's
   config names, is trusted for reading and never for writing. The path guard is for a
   client-supplied path.
-- A route that acts on a project acts on the one the backend has open (`StateStore.held()`). A
-  job's cancel and status act on the job's own project, whichever is open.
+- A route that acts on a project acts on the one the backend has open (`StateStore.held()`),
+  except these, which act whichever project is open: the project routes (open, remove, rename and
+  invariances) on the workspace project their id names, a terminal session's routes on the project
+  the session was launched for, and a job's cancel and status on the job's own project.
 - These requests a page or the agent builds carry the id of the project they were built for, and
   their routes admit it against the open project (`StateStore.admit`): a session end, a
   contribution naming no session, a canvas push, a panel event and a panel event's dismissal. A
