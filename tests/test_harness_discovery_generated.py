@@ -1,11 +1,13 @@
-"""The harness discovery files are what the current knowledge documents produce.
+"""The launch's harness files stay out of the repository, and the Claude row's settings are current.
 
-The checked-in files are those `tools/generate_harness_discovery.py` writes.
+A terminal launch writes the knowledge skills and the operating contract's block into the
+workspace; the repository tracks neither. The Claude row's settings file is the one file
+`tools/generate_harness_discovery.py` writes, and it is checked in.
 """
 
 from __future__ import annotations
 
-import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,37 +19,54 @@ from tools import generate_harness_discovery
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tcip_mcp.knowledge import DocumentInfo
-
 RUN = f"run python -m {generate_harness_discovery.__name__}"
 """The command a staleness message names."""
 
-AGENTS_MD = REPO_ROOT / harness_files.AGENTS.instructions
-"""The repository's ``AGENTS.md``."""
+
+def _harness_files() -> list[harness_files.HarnessFiles]:
+    """Return every provider row's harness files."""
+    from tcip_web.terminal import PROVIDERS
+
+    return [row.files for row in PROVIDERS]
 
 
-def _documents() -> list[DocumentInfo]:
-    from tcip_mcp.knowledge import list_documents
-
-    return list_documents()
-
-
-def _trees() -> list[Path]:
-    """Return each generated skill tree of the repository."""
-    return [
-        REPO_ROOT / harness_files.CLAUDE_CODE.skills,
-        REPO_ROOT / harness_files.AGENTS.skills,
-    ]
+def _tracked(paths: set[Path]) -> list[str]:
+    """Return the files under ``paths`` the repository's index holds, relative to its root."""
+    return subprocess.run(
+        ["git", "ls-files", "--", *sorted(path.as_posix() for path in paths)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
 
 
-def test_every_generated_skill_matches_its_document() -> None:
-    documents = _documents()
-    assert documents, (
-        "no knowledge documents found; the generator has nothing to check"
+def test_the_repository_tracks_no_skill_a_launch_writes() -> None:
+    tracked = _tracked({files.skills for files in _harness_files()})
+
+    assert tracked == [], f"generated skills are tracked: {tracked}"
+
+
+def test_no_tracked_instruction_file_carries_the_contracts_block() -> None:
+    tracked = _tracked({files.instructions for files in _harness_files()})
+
+    assert tracked, "the repository tracks no instruction file to check"
+    for path in tracked:
+        text = (REPO_ROOT / path).read_text(encoding="utf-8")
+        assert harness_files.BLOCK_START not in text, (
+            f"{path} carries the block"
+        )
+        assert harness_files.BLOCK_END not in text, f"{path} carries the block"
+
+
+def test_the_repositorys_agents_md_is_one_line() -> None:
+    lines = (
+        (REPO_ROOT / harness_files.AGENTS.instructions)
+        .read_text(encoding="utf-8")
+        .splitlines()
     )
-    for skills_dir in _trees():
-        stale = generate_harness_discovery.stale_skills(skills_dir, documents)
-        assert not stale, f"{stale} out of date under {skills_dir}; {RUN}"
+
+    assert len(lines) == 1, f"AGENTS.md holds {len(lines)} lines"
 
 
 def test_the_claude_settings_deny_the_harness_files_and_grant_the_research_hosts() -> (
@@ -74,57 +93,28 @@ def test_research_hosts_are_read_from_the_source_list_alone() -> None:
     assert generate_harness_discovery.research_hosts(text) == ["arxiv.org"]
 
 
-def test_no_stray_generated_skill_directories() -> None:
-    documents = _documents()
-    for skills_dir in _trees():
-        stray = generate_harness_discovery.stray_skill_directories(
-            skills_dir, documents
-        )
-        assert not stray, f"{skills_dir}: stray directories {stray}"
+def test_the_skills_writer_writes_one_lf_skill_md_per_document_and_nothing_else(
+    tmp_path: Path,
+) -> None:
+    from tcip_mcp.knowledge import list_documents
 
+    documents = list_documents()
+    written = harness_files.write_skills(tmp_path)
 
-def test_no_file_sits_directly_under_a_generated_skills_tree() -> None:
-    for skills_dir in _trees():
-        stray_files = [p for p in skills_dir.iterdir() if p.is_file()]
-        assert not stray_files, (
-            f"file(s) directly under {skills_dir}: {stray_files}"
-        )
-
-
-def test_each_generated_skill_directory_holds_only_skill_md() -> None:
-    for skills_dir in _trees():
-        for skill_dir in skills_dir.iterdir():
-            if not skill_dir.is_dir():
-                continue
-            entries = sorted(p.name for p in skill_dir.iterdir())
-            assert entries == ["SKILL.md"], (
-                f"{skill_dir.relative_to(REPO_ROOT)}: found {entries}"
-            )
-
-
-def test_the_generator_writes_lf_line_endings() -> None:
-    for skills_dir in _trees():
-        for skill_dir in skills_dir.iterdir():
-            if not skill_dir.is_dir():
-                continue
-            raw = (skill_dir / "SKILL.md").read_bytes()
-            assert b"\r\n" not in raw, (
-                f"{skill_dir / 'SKILL.md'} carries CRLF line endings"
-            )
-
-
-def test_agents_md_generated_block_matches_the_operating_contract() -> None:
-    text = AGENTS_MD.read_text(encoding="utf-8")
-    start = text.find(harness_files.BLOCK_START)
-    end = text.find(harness_files.BLOCK_END)
-    assert start != -1 and end != -1, "AGENTS.md carries no generated block"
-    actual_block = text[start : end + len(harness_files.BLOCK_END)] + "\n"
-    assert actual_block == harness_files.contract_block(), (
-        f"AGENTS.md's generated block is out of date; {RUN}"
+    assert documents
+    assert sorted(written) == sorted(
+        tmp_path / document.name / "SKILL.md" for document in documents
     )
+    assert sorted(
+        p.relative_to(tmp_path) for p in tmp_path.rglob("*") if p.is_file()
+    ) == sorted(p.relative_to(tmp_path) for p in written)
+    for path in written:
+        assert b"\r\n" not in path.read_bytes(), (
+            f"{path} carries CRLF line endings"
+        )
 
 
-def test_agents_md_generated_block_stays_under_the_byte_budget() -> None:
+def test_the_contract_block_stays_under_the_byte_budget() -> None:
     block = harness_files.contract_block()
     assert len(block.encode("utf-8")) <= harness_files.BLOCK_MAX_BYTES
 
@@ -202,48 +192,7 @@ def test_write_block_refuses_an_end_marker_above_the_start(
         harness_files.write_block(fixture)
 
 
-def _perturbed_agents_tree(tmp_path: Path) -> Path:
-    copy_dir = tmp_path / "agents-skills"
-    shutil.copytree(REPO_ROOT / harness_files.AGENTS.skills, copy_dir)
-    return copy_dir
-
-
-def test_a_deleted_skill_is_named_stale(tmp_path: Path) -> None:
-    documents = _documents()
-    copy_dir = _perturbed_agents_tree(tmp_path)
-    (copy_dir / documents[0].name / "SKILL.md").unlink()
-
-    assert generate_harness_discovery.stale_skills(copy_dir, documents) == [
-        documents[0].name
-    ]
-
-
-def test_an_edited_skill_is_named_stale(tmp_path: Path) -> None:
-    documents = _documents()
-    copy_dir = _perturbed_agents_tree(tmp_path)
-    victim_path = copy_dir / documents[0].name / "SKILL.md"
-    victim_path.write_text(
-        victim_path.read_text(encoding="utf-8") + "\nhand-edited\n",
-        encoding="utf-8",
-    )
-
-    assert generate_harness_discovery.stale_skills(copy_dir, documents) == [
-        documents[0].name
-    ]
-
-
-def test_an_extra_skill_directory_is_named_stray(tmp_path: Path) -> None:
-    copy_dir = _perturbed_agents_tree(tmp_path)
-    stray_dir = copy_dir / "not-a-real-document"
-    stray_dir.mkdir()
-    (stray_dir / "SKILL.md").write_text("stray\n", encoding="utf-8")
-
-    assert generate_harness_discovery.stray_skill_directories(
-        copy_dir, _documents()
-    ) == {"not-a-real-document"}
-
-
-def test_the_entry_point_writes_the_checked_in_files_and_the_same_bytes_twice(
+def test_the_entry_point_writes_the_checked_in_settings_alone_and_the_same_bytes_twice(
     tmp_path: Path,
 ) -> None:
     from tcip_web.terminal import CLAUDE_SETTINGS
@@ -252,14 +201,11 @@ def test_the_entry_point_writes_the_checked_in_files_and_the_same_bytes_twice(
     first = {path: path.read_bytes() for path in written}
     generate_harness_discovery.generate(tmp_path)
 
-    assert tmp_path / CLAUDE_SETTINGS.relative_to(REPO_ROOT) in first
-
-    for path, content in first.items():
-        assert path.read_bytes() == content, f"{path} changed on a second run"
-        checked_in = (REPO_ROOT / path.relative_to(tmp_path)).read_bytes()
-        if path.name == "AGENTS.md":
-            assert content.decode("utf-8") in checked_in.decode("utf-8")
-        else:
-            assert content == checked_in, (
-                f"{path.relative_to(tmp_path)} is out of date"
-            )
+    settings = tmp_path / CLAUDE_SETTINGS.relative_to(REPO_ROOT)
+    assert written == [settings]
+    assert settings.read_bytes() == first[settings], (
+        "the settings changed on a second run"
+    )
+    assert first[settings] == CLAUDE_SETTINGS.read_bytes(), (
+        f"the settings are out of date; {RUN}"
+    )

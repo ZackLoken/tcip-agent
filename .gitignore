@@ -33,9 +33,6 @@ packages/tcip-web/src/tcip_web/static/
 # ── Claude Code config (dev tooling for working on TCIP; not something the shipped ──
 # ── platform uses at runtime) ────────────────────────────────────────────────
 .claude/*
-# The generated skills are a build product of the knowledge documents (see
-# tools/generate_harness_discovery.py) and are tracked, unlike the rest of .claude/.
-!.claude/skills/
 
 # ── Editor workspace files ────────────────────────────────────────────────
 .vscode/
