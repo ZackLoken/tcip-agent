@@ -1,4 +1,4 @@
-"""``build_from_model_source``: a validated run config's ``model_source`` to an ``nn.Module``.
+"""``build_from_model_source``: the one seam from a validated ``model_source`` to an ``nn.Module``.
 
 The ``model_source`` is a ``schemas.ModelSourceSchema``; the module is built by importing the
 dotted builder it names and calling it.

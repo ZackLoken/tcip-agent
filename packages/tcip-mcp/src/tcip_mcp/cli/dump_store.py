@@ -8,6 +8,8 @@ name. Every name is spelled by :func:`spelled`, which percent-encodes every char
 lower-case letters, digits, ``_`` and ``-`` as its UTF-8 bytes, a lone surrogate included
 (``urllib.parse.unquote(name, errors="surrogatepass")`` reads it back).
 
+The files are a view for an operator: no code under ``packages/`` reads them back.
+
     tcip dump-store <project_path> <out_dir>
 """
 
