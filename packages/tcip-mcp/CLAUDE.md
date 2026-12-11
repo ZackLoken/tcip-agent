@@ -17,14 +17,15 @@
 
 - Every change of state is recorded in the audit log of the root it changed, a dataset's own or
   a project's own.
-- Only `audit.py`'s functions write the audit log. No other code, a script included, writes
-  around them.
+- Every audit line is built in `audit.py` (`audit_line`, `@audited`) and appended to the log
+  `audit.audit_log_key` names, by `audit.py`'s functions or inside a transaction as below. No
+  other code, a script included, writes the log any other way.
 - A tool that changes state is `@audited`, unless it or the library function it calls records
   its own line; then it is not decorated.
 - A door only an operator runs that changes state keeps `@audited` without registering as a tool
   (`project_tools.archive_project`).
-- A library function that holds its records and its line in one transaction appends the line
-  inside it (`audit_line(...).stored()`), so neither lands without the other. A line that follows a
+- Code that holds its records and its line in one transaction appends the line inside it
+  (`audit_line(...).stored()`), so neither lands without the other. A line that follows a
   committed change goes through `record_event_or_raise`, or through `append_or_raise` for a line
   built before the change.
 - The audit log records changes of state and nothing else: a read-only tool and a render under
@@ -33,4 +34,5 @@
 ## Label records
 
 - Every stored label record is written by `dataset_layout.save_label_document` or
-  `dataset_layout.write_label_records`, and by no other code.
+  `dataset_layout.write_label_records`, or re-keyed unchanged to a new capture by
+  `ingest_tools.state_capture_date`, and by no other code.
