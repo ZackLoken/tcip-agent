@@ -2292,11 +2292,11 @@ def test_diagnosing_a_rollback_journal_database_changes_and_locks_nothing(
 def test_a_transient_path_lock_leaves_no_lock_file_once_released(
     tmp_path: Path,
 ) -> None:
-    """A transient path lock's files are the store's own while it is held, and none is after."""
+    """A transient path lock's one lock file is beside the path while held, and none is after."""
     with ts.transient_path_lock(tmp_path / "staged"):
         held = [p.name for p in tmp_path.iterdir()]
 
-    assert held and all(ts.is_bookkeeping(name) for name in held)
+    assert len(held) == 1 and ts.is_bookkeeping(held[0])
     assert list(tmp_path.iterdir()) == []
 
 
