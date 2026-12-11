@@ -72,8 +72,8 @@ or schema that provides one may be replaced, as long as the guarantee holds.
 - Code outside `packages/tcip-store` imports `tcip_store`'s public names, the ones its
   `__init__.py` lists in `__all__`, never a submodule.
 - Only a module under `tcip_mcp/pipelines/` imports torch or torchvision at its top. Every other
-  module imports them, and any such `pipelines/` module, inside the function that uses it, so the
-  MCP server starts whether or not torch is installed.
+  module under `packages/` imports them, and any such `pipelines/` module, inside the function
+  that uses it, so the MCP server starts whether or not torch is installed.
 - The web backend acts on the project it has open, and the MCP server on the project
   `tcip_mcp/server.py` binds. Every other entry point obtains its project once and passes it to
   what it calls.
@@ -131,9 +131,9 @@ tcip dump-store <project> <out_dir>   # a project's records and logs written out
 - "User" names a person using the platform, and "breeder" the expert whose definition a trait's
   measurement rests on. A sentence about both says "breeder".
 - A standing capability the agent uses is an MCP tool, which runs in the tcip server; each
-  harness row's `confinement` in `packages/tcip-web/src/tcip_web/terminal.py` says what its
-  sandbox leaves to that server. When an operator runs it too, its console command calls the
-  same function. A capability only an operator uses is a console command alone.
+  harness row's `confinement` in `packages/tcip-web/src/tcip_web/terminal.py` states what that
+  harness's own enforcement restricts and leaves open. When an operator runs it too, its console
+  command calls the same function. A capability only an operator uses is a console command alone.
 - A trait is asserted only after it is read in
   `packages/tcip-mcp/src/tcip_mcp/knowledge/crops/crops.yml`.
 - Shipped prose (comments, docstrings, log and UI strings, test names, file names, scripts, the

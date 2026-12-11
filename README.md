@@ -77,7 +77,7 @@ root, `<root>/.tcip/store.db`; imagery stays files). `tcip-store` depends on not
   skills its harness reads, beside the agent's operating contract in its instruction file.
 - One build path: the agent writes its own `nn.Module` and `train(ctx)` loop over the platform's
   building blocks (heads, necks, losses, derivations) and a library's own detector, held to the
-  model contract; see the `pipeline-design` and `toolkit-inventory` skills.
+  model contract; see the `pipeline-design` and `toolkit-inventory` knowledge documents.
 
 ## The user's GUI
 
@@ -236,7 +236,7 @@ Not built yet:
 - Harnesses beyond the three rows the agent terminal launches (any MCP client can still drive the
   server directly).
 - Cloud or multi-user storage; the store is local SQLite and files.
-- Hosted, multi-user deployment; the GUI binds to loopback as a single-operator desktop tool.
+- Hosted, multi-user deployment; the GUI binds to loopback as a single-user desktop tool.
 - BreedBase as the trait source: a breeding program's traits read from its BreedBase over BrAPI.
   `crops.yml` stands in for it until that lands, and goes with it.
 - Crop onboarding by a breeder: a crop and its traits added through the platform with no code
