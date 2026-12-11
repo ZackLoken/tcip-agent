@@ -203,7 +203,7 @@ def remove_project(
     from tcip_mcp.audit import record_event_or_raise
     from tcip_mcp.experiments import live_run_conflict
     from tcip_mcp.tools.project_tools import ZipBundle, write_archive
-    from tcip_store.file_backend import retry_while_denied
+    from tcip_store import retry_while_denied
 
     conflict = live_run_conflict(project)
     if conflict is not None:

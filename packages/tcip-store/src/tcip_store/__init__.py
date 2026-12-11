@@ -14,10 +14,20 @@ from tcip_store.errors import (
     VersionConflictError,
 )
 from tcip_store.file_backend import (
+    DATABASE_LOG,
+    DEFAULT_LOCK_TIMEOUT_S,
+    SHARING_VIOLATION,
+    database_file,
+    database_roots,
     delete_blob,
     ensure_parent,
+    is_bookkeeping,
+    is_sharing_violation,
+    lock_file_for,
+    path_lock,
     put_blob,
     read_blob_versioned,
+    retry_while_denied,
 )
 from tcip_store.model import (
     REQUIRED,
@@ -42,7 +52,7 @@ from tcip_store.refusal import (
     unreadable,
     validated,
 )
-from tcip_store.sqlite_backend import Txn
+from tcip_store.sqlite_backend import SqliteBackend, Txn, copy_database
 from tcip_store.store import (
     append,
     bind,
@@ -61,6 +71,7 @@ from tcip_store.store import (
 )
 from tcip_store.values import (
     FINITE_JSON_OBJECT,
+    NOT_FINITE_SUFFIX,
     FiniteJsonObject,
     FiniteJsonValue,
     check_json_value,
@@ -76,8 +87,12 @@ from tcip_store.values import (
 )
 
 __all__ = [
+    "DATABASE_LOG",
+    "DEFAULT_LOCK_TIMEOUT_S",
     "FINITE_JSON_OBJECT",
+    "NOT_FINITE_SUFFIX",
     "REQUIRED",
+    "SHARING_VIOLATION",
     "STORE_READ_REFUSALS",
     "BackendUnavailableError",
     "BadKeyError",
@@ -94,6 +109,7 @@ __all__ = [
     "ReadRefusal",
     "ReadRefusedError",
     "RefusedRead",
+    "SqliteBackend",
     "StoreBusyError",
     "StoreError",
     "StoreLostError",
@@ -109,6 +125,9 @@ __all__ = [
     "canonical_path",
     "check_json_value",
     "clear_log",
+    "copy_database",
+    "database_file",
+    "database_roots",
     "decode_value",
     "delete",
     "delete_blob",
@@ -118,8 +137,12 @@ __all__ = [
     "exists",
     "finite_number",
     "finite_or_none",
+    "is_bookkeeping",
+    "is_sharing_violation",
     "keys",
+    "lock_file_for",
     "non_finite_state",
+    "path_lock",
     "put_blob",
     "read",
     "read_blob_versioned",
@@ -130,6 +153,7 @@ __all__ = [
     "refuse_corrupt_entries",
     "release_root",
     "replace",
+    "retry_while_denied",
     "scalar_number",
     "stored_number",
     "stored_numbers",

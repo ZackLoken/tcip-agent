@@ -344,7 +344,7 @@ def _refusing_final_status(
     sharing violation).
     """
     from tcip_mcp.experiments import FINAL_STATUS_FILE
-    from tcip_store.file_backend import SHARING_VIOLATION
+    from tcip_store import SHARING_VIOLATION
 
     code = SHARING_VIOLATION if winerror is None else winerror
 
@@ -445,16 +445,19 @@ def test_no_retry_starts_after_the_budget_is_spent(
     An action denied until past the 0.12 s budget starts at 0, 0.051 and 0.102 s only: the wait
     that wakes late, past the deadline, ends with the denial raised.
     """
-    from tcip_store import file_backend
+    import random
+    import time
+
+    from tcip_store import retry_while_denied
 
     clock = {"now": 0.0}
 
     def sleep_waking_late(seconds: float) -> None:
         clock["now"] += seconds + 0.001
 
-    monkeypatch.setattr(file_backend.time, "monotonic", lambda: clock["now"])
-    monkeypatch.setattr(file_backend.time, "sleep", sleep_waking_late)
-    monkeypatch.setattr(file_backend.random, "uniform", lambda lo, hi: 0.05)
+    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(time, "sleep", sleep_waking_late)
+    monkeypatch.setattr(random, "uniform", lambda lo, hi: 0.05)
     started: list[float] = []
 
     def action() -> str:
@@ -464,7 +467,7 @@ def test_no_retry_starts_after_the_budget_is_spent(
         raise PermissionError(13, "denied")
 
     with pytest.raises(PermissionError):
-        file_backend.retry_while_denied(action, 0.12)
+        retry_while_denied(action, 0.12)
     assert started == pytest.approx([0.0, 0.051, 0.102])
 
 

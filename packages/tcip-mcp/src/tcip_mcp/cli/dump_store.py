@@ -62,7 +62,7 @@ def dump_store(project: Path, out_dir: Path) -> list[Path]:
     holding entries that will not decode, naming its key.
     """
     from tcip_mcp.registry_paths import located
-    from tcip_store.file_backend import database_roots
+    from tcip_store import database_roots
 
     out_dir = located(out_dir, project)
     if out_dir.is_relative_to(project):
