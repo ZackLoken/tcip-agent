@@ -4,7 +4,8 @@ The writer writes a delivery's CSV and its delivery event; the acknowledgment is
 recorded. The gate reads each bucket's record and the assessment it was published under, each
 assessment once, and refuses outright what no acknowledgment can ship; a delivery with any other
 finding ships only under an acknowledgment recorded for the digest of exactly the rows and
-disclosure the writer is about to write.
+disclosure the writer is about to write. Every delivery clears :func:`gate`, the one gate, and is
+written by :func:`deliver_csv`, the one writer.
 """
 
 from __future__ import annotations

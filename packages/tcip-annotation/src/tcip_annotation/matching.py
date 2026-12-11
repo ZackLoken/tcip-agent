@@ -1,4 +1,4 @@
-"""The matcher of detections to ground truth, and geometry helpers.
+"""The one matcher of detections to ground truth, and geometry helpers.
 
 The helpers work over :class:`~tcip_annotation.state.Annotation` geometries: box and polygon IoU
 as matrices and polygon containment.
