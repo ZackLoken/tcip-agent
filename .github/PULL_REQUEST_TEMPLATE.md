@@ -1,13 +1,16 @@
-Done: each item of the plan with its Done as the plan states it, the test or check that shows it,
-and any new dependency.
+What it does: what a user or the agent can do or see after this change, the test or check that
+shows it, and any new dependency.
 
 Screen: when a frontend file changed, each control, message and refusal the change touches, read
-against the screen conventions of `packages/tcip-web/CLAUDE.md`, and what a person now sees.
+against "What a user meets at the screen" in `packages/tcip-web/CLAUDE.md`, and what a user sees
+afterward.
 
-Design issue: its number, when this changes a persisted format, a refusal, an operating-point
-stamp or a delivery gate. When `tests/stored_record_schemas.json` changes: the conform script
-posted on this pull request, or why no written record carries the field, or that the records are
+Design: when the change touches a stored record, a refusal, an operating-point stamp or a delivery
+gate, the design it was built from, in this description or linked from it. When
+`tests/stored_record_schemas.json` changes, one of three: how each
+new field of an already-written record is derived, with the conform script that derives it posted
+on this pull request; why no written record carries the field; or that the written records are
 discarded.
 
-Closing reference: where the request named an issue, the line `Closes #<issue>`, last and on a line
-of its own.
+Closes: where the change answers an issue, the line `Closes #<issue>`, last and on a line of its
+own.
