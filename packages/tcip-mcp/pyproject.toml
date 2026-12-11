@@ -60,6 +60,8 @@ dev = [
     # The permission tests match deny rules with its gitignore matcher, installed at 1.1.1
     # through mypy.
     "pathspec>=1.1.1",
+    # The instruction-file test's CommonMark parser, installed at 4.3.0 through rich.
+    "markdown-it-py>=4.3.0",
     # The cold walkthrough reads the served app's state snapshot over its websocket, installed at
     # 17.1 through tcip-web's uvicorn[standard].
     "websockets>=17.1",

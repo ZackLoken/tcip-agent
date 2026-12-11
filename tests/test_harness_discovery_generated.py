@@ -7,13 +7,12 @@ workspace; the repository tracks neither. The Claude row's settings file is the 
 
 from __future__ import annotations
 
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
 from tcip_mcp.knowledge import harness_files
-from tests import REPO_ROOT
+from tests import REPO_ROOT, tracked
 from tools import generate_harness_discovery
 
 if TYPE_CHECKING:
@@ -32,13 +31,7 @@ def _harness_files() -> list[harness_files.HarnessFiles]:
 
 def _tracked(paths: set[Path]) -> list[str]:
     """Return the files under ``paths`` the repository's index holds, relative to its root."""
-    return subprocess.run(
-        ["git", "ls-files", "--", *sorted(path.as_posix() for path in paths)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
+    return tracked(REPO_ROOT, sorted(path.as_posix() for path in paths))
 
 
 def test_the_repository_tracks_no_skill_a_launch_writes() -> None:

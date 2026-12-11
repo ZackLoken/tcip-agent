@@ -2,8 +2,8 @@
 
 ## Tools
 
-- Every MCP tool is declared by `server.tool` in its area's module under `tools/`, a function
-  another module defines included (`tool()(fn)`).
+- Every MCP tool is declared by `server.tool` in its area's module under `src/tcip_mcp/tools/`, a
+  function another module defines included (`tool()(fn)`).
 - The server supplies `project`, `bound` and `actor` at each call (`server._CONTEXT`). A tool that
   acts on the server's project takes it through `project` or `bound`, and a tool that records who
   acted takes `actor`.

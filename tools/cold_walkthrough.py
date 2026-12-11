@@ -19,8 +19,12 @@ which copies them. A plant file is copied inside the scratch project before it i
 since a registry stores the registered file's own path, and a dataset registered by an absolute
 path outside the root is still one the served app admits.
 
-Refuses a host the server cannot be stopped on, before starting it, and, after stopping it, a
-root whose app has no built page.
+It has two preconditions of its own, each refused when it does not hold: a Windows host, the one
+the server can be stopped on, refused before the server starts; and the frontend's built page,
+which the frontend's build makes and the repository does not track, refused after the server
+stops. A root is refused as ``serve_capture_app.start`` refuses it. The reader's harness is not
+looked for first: a ``claude`` that cannot be launched is the reader run's fault, found after the
+server has started.
 """
 
 from __future__ import annotations
