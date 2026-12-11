@@ -2284,3 +2284,72 @@ def test_diagnosing_a_rollback_journal_database_changes_and_locks_nothing(
     assert not [
         name for name in _DATABASE_SIDECARS if db.with_name(name).exists()
     ]
+
+
+# ── a lock file that does not outlive its lock ──────────────────────────────────────────────
+
+
+def test_a_transient_path_lock_leaves_no_lock_file_once_released(
+    tmp_path: Path,
+) -> None:
+    """A transient path lock's one lock file is beside the path while held, and none is after."""
+    with ts.transient_path_lock(tmp_path / "staged"):
+        held = [p.name for p in tmp_path.iterdir()]
+
+    assert len(held) == 1 and ts.is_bookkeeping(held[0])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_transient_path_lock_whose_block_raises_leaves_no_lock_file(
+    tmp_path: Path,
+) -> None:
+    """A transient path lock whose block raises passes the error on and leaves no lock file."""
+
+    class BlockFailedError(Exception):
+        pass
+
+    with pytest.raises(BlockFailedError):
+        with ts.transient_path_lock(tmp_path / "staged"):
+            raise BlockFailedError
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_transient_path_lock_whose_wait_runs_out_leaves_the_holders_lock_file(
+    tmp_path: Path,
+) -> None:
+    """A transient path lock that cannot take a held lock raises and leaves the holder's file.
+
+    The holder is a separately constructed ``FileLock``, as another process's hold would be; the
+    wait raises ``filelock``'s ``Timeout`` and the directory is as the holder left it.
+    """
+    import filelock
+
+    from tcip_store.file_backend import lock_file_for
+
+    path = tmp_path / "staged"
+    holder = filelock.FileLock(str(lock_file_for(path)))
+    holder.acquire()
+    try:
+        held = sorted(p.name for p in tmp_path.iterdir())
+        with pytest.raises(filelock.Timeout):
+            with ts.transient_path_lock(path, timeout_s=0):
+                pass
+        after = sorted(p.name for p in tmp_path.iterdir())
+    finally:
+        holder.release()
+
+    assert after == held != []
+
+
+def test_removing_a_written_files_lock_file_leaves_the_file_alone(
+    tmp_path: Path,
+) -> None:
+    """Removing the lock file of a file ``put_blob`` wrote leaves that file alone, bytes intact."""
+    path = tmp_path / "written.bin"
+    ts.put_blob(path, b"bytes")
+
+    ts.remove_lock_file(path)
+
+    assert [p.name for p in tmp_path.iterdir()] == ["written.bin"]
+    assert path.read_bytes() == b"bytes"

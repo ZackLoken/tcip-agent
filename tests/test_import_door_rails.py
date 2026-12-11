@@ -266,6 +266,22 @@ def test_a_free_locked_leftover_staging_sibling_is_swept_with_its_lock_file(
     assert not lock_file_for(leftover).exists()
 
 
+def test_a_completed_import_leaves_nothing_under_the_staging_root(
+    tmp_path: Path,
+) -> None:
+    root = one_labeled_capture(tmp_path / "source")
+    zip_path = tmp_path / "bundle.zip"
+    assert "error" not in archive_project(
+        root, ZipBundle(output_path=str(zip_path))
+    )
+    dest = tmp_path / "dest"
+
+    result = import_project(str(zip_path), str(dest))
+
+    assert "error" not in result
+    assert list((dest.parent / ".imports").iterdir()) == []
+
+
 # ── rail 7: the dataset registry travels ────────────────────────────────────────────────────
 
 

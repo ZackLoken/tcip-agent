@@ -486,7 +486,6 @@ def state_capture_date(
         PROPOSAL_STAGING_STORE,
         proposal_staging_key,
     )
-    from tcip_store import lock_file_for
 
     record_keys = (
         dataset_layout.label_key,
@@ -580,7 +579,7 @@ def state_capture_date(
     except BaseException:
         for dest in copied:
             tcip_store.delete_blob(dest)
-            lock_file_for(dest).unlink(missing_ok=True)
+            tcip_store.remove_lock_file(dest)
         if minted:
             try:
                 bucket_dir.rmdir()
