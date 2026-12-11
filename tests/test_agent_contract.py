@@ -93,7 +93,7 @@ def test_the_deny_list_protects_what_a_launch_writes_and_every_projects_store(
     directory stays editable.
     """
     from tcip_mcp.web_client import record_backend_port
-    from tcip_store.file_backend import database_file
+    from tcip_store import database_file
     from tcip_web.state import store
 
     monkeypatch.setattr(

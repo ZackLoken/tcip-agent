@@ -25,7 +25,7 @@ from tcip_mcp.tools.project_tools import (
     register_dataset,
     upsert_dataset,
 )
-from tcip_store.file_backend import DATABASE_LOG
+from tcip_store import DATABASE_LOG
 from tests._busy_store_fixtures import (
     GAVE_UP_WITHIN_S,
     SHORT_WAIT_S,

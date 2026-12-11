@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tcip_mcp.dataset_layout import UNDATED_BUCKET, image_dir
-from tcip_store.file_backend import is_bookkeeping
+from tcip_store import is_bookkeeping
 from tests import _trait_fixtures as fx, csv_rows
 from tests._mapping_fixtures import COUNT_CROP
 

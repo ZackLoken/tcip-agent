@@ -312,15 +312,26 @@ def test_a_wrong_typed_stamped_value_is_kept_for_the_staleness_comparison() -> (
     ) == {"created": INSTANT_BASE.isoformat(), "pid": 0}
 
 
-def test_a_scratch_session_whose_body_raises_releases_store_and_directory() -> (
-    None
-):
+def test_a_scratch_session_whose_body_raises_releases_store_and_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A scratch session whose body raises releases its store connections and directory.
 
     The bound store is left holding no connection, the session's directory is removed, and the
     body's own exception propagates out of the session.
     """
-    from tcip_store import store as seam
+    import tcip_store
+
+    real_bind = tcip_store.bind
+    bound: list[tcip_store.SqliteBackend] = []
+
+    def recorded(
+        backend: tcip_store.SqliteBackend | None = None,
+    ) -> tcip_store.SqliteBackend:
+        bound.append(real_bind(backend))
+        return bound[-1]
+
+    monkeypatch.setattr(tcip_store, "bind", recorded)
 
     class BodyFailedError(Exception):
         pass
@@ -328,7 +339,7 @@ def test_a_scratch_session_whose_body_raises_releases_store_and_directory() -> (
     with pytest.raises(BodyFailedError):
         with scratch_session() as (workspace, _client):
             named_project(workspace / "valley", "valley")
-            backend, scratch = seam._bound, workspace.parent
+            backend, scratch = bound[-1], workspace.parent
             assert backend is not None and backend._connections
             raise BodyFailedError
 

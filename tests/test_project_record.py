@@ -309,7 +309,7 @@ def test_read_record_raises_missing_and_publishes_no_database_for_a_root_with_no
 ) -> None:
     """Reading an absent record raises naming ``initialize_project`` and creates no database."""
     from tcip_mcp.project_record import read_record
-    from tcip_store.file_backend import database_file
+    from tcip_store import database_file
 
     with pytest.raises(ts.ReadRefusedError, match="initialize_project"):
         read_record(tmp_path)

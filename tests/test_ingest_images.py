@@ -24,8 +24,7 @@ from tests._audit_fixtures import audit_rows
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
-    from tcip_store import Key, Version
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Key, Txn, Version
 
 
 def _make_image(path: Path, exif_date: str | None = None) -> None:
@@ -665,7 +664,7 @@ def test_a_stated_date_whose_records_fail_to_commit_changes_nothing(
     """
     import tcip_store as ts
     from tcip_mcp.tools.ingest_tools import state_capture_date
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Txn
 
     image = _undated_labeled(project, tmp_path)
 
@@ -699,7 +698,7 @@ def test_a_failed_stated_date_keeps_another_writers_file_in_the_bucket_it_made(
     """
     import tcip_store as ts
     from tcip_mcp.tools.ingest_tools import state_capture_date
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Txn
 
     image = _undated_labeled(project, tmp_path)
     bucket_dir = image_dir(project, "2026-05-15")
@@ -765,7 +764,7 @@ def test_a_failed_stated_date_leaves_the_empty_bucket_a_racer_made(
     """
     import tcip_store as ts
     from tcip_mcp.tools.ingest_tools import state_capture_date
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Txn
 
     image = _undated_labeled(project, tmp_path)
     bucket_dir = image_dir(project, "2026-05-15")
@@ -811,7 +810,7 @@ def test_a_failed_stated_date_raises_its_cause_when_its_bucket_fills_before_remo
     """
     import tcip_store as ts
     from tcip_mcp.tools.ingest_tools import state_capture_date
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Txn
 
     image = _undated_labeled(project, tmp_path)
     bucket_dir = image_dir(project, "2026-05-15")
@@ -852,7 +851,7 @@ def test_a_failed_stated_date_raises_a_refused_bucket_removal(
     """
     import tcip_store as ts
     from tcip_mcp.tools.ingest_tools import state_capture_date
-    from tcip_store.sqlite_backend import Txn
+    from tcip_store import Txn
 
     image = _undated_labeled(project, tmp_path)
 

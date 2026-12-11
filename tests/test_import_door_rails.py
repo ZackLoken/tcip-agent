@@ -19,7 +19,7 @@ from tcip_mcp.tools.project_tools import (
     import_project,
 )
 from tcip_mcp.web_client import gui_snapshot_key
-from tcip_store.file_backend import DATABASE_LOG, lock_file_for
+from tcip_store import DATABASE_LOG, lock_file_for
 from tests._chain_fixtures import BUILT_DETECTOR
 from tests._producer_fixtures import one_labeled_capture, register_dataset_at
 from tests._training_values import drawn_split

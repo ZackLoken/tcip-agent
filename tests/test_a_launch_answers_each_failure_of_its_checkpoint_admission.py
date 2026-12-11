@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import tcip_store as ts
-from tcip_store.file_backend import database_file
+from tcip_store import database_file
 from tests._record_damage_fixtures import (
     assert_lost,
     made_undecodable,

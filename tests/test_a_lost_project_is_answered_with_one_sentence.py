@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import tcip_store as ts
-from tcip_store.file_backend import DATABASE_FILENAME, database_file
+from tcip_store import database_file
 from tests._record_damage_fixtures import assert_lost, remove_databases_under
 from tests._server_calls import called_through_the_server
 from tests._web_fixtures import bound_to, named_project, new_project
@@ -52,7 +52,7 @@ def test_a_route_on_an_open_project_whose_store_is_lost_answers_503_with_the_sen
 
     assert answer.status_code == 503, answer.text
     assert_lost(answer.json()["detail"], database_file(str(tmp_path)))
-    assert not list(tmp_path.rglob(DATABASE_FILENAME))
+    assert not list(tmp_path.rglob(database_file(str(tmp_path)).name))
 
 
 def test_the_listing_states_a_lost_project_and_another_project_still_lists_and_opens(
@@ -87,7 +87,7 @@ def test_the_listing_states_a_lost_project_and_another_project_still_lists_and_o
     )
     assert refused.status_code == 409, refused.text
     assert_lost(refused.json()["detail"], database)
-    assert not list(tmp_path.rglob(DATABASE_FILENAME))
+    assert not list(tmp_path.rglob(database_file(str(tmp_path)).name))
 
 
 def test_the_agent_is_told_the_sentence_by_inspect_project(
@@ -114,4 +114,4 @@ def test_the_agent_is_told_the_sentence_by_inspect_project(
     reading = TypeAdapter(RecordReading).validate_python(answer["reading"])
     assert isinstance(reading, UnreadRecord), reading
     assert_lost(str(reading.problem.refusal), database_file(str(tmp_path)))
-    assert not list(tmp_path.rglob(DATABASE_FILENAME))
+    assert not list(tmp_path.rglob(database_file(str(tmp_path)).name))

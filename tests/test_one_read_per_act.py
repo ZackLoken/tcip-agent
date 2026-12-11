@@ -28,8 +28,7 @@ if TYPE_CHECKING:
 
     from tcip_mcp.pipelines.data.band_groups import BandGroupRef
     from tcip_mcp.pipelines.data.selection import ClassScope, Sample
-    from tcip_store import Key, ReadDefault, Versioned
-    from tcip_store.sqlite_backend import SqliteBackend
+    from tcip_store import Key, ReadDefault, SqliteBackend, Versioned
 
 torch = pytest.importorskip("torch")
 
@@ -53,7 +52,7 @@ def _counting_reads(
     import builtins
     import io
 
-    from tcip_store.sqlite_backend import SqliteBackend
+    from tcip_store import SqliteBackend
 
     counts: Counter = Counter()
     real_record = SqliteBackend.read_versioned
