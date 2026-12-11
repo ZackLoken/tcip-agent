@@ -77,8 +77,7 @@ or schema that provides one may be replaced, as long as the guarantee holds.
   torch is installed.
 - The web backend acts on the project it has open, except where `packages/tcip-web/CLAUDE.md`
   says otherwise, and the MCP server on the project `packages/tcip-mcp/src/tcip_mcp/server.py`
-  binds.
-  Every other entry point obtains its project once and passes it to what it calls.
+  binds. Every other entry point obtains its project once and passes it to what it calls.
 - Code follows SOLID where a departure would cost a caller or a maintainer something today. An
   abstraction for a case that cannot occur is no fix, and "one fact has one spelling" is the
   repository's DRY.
