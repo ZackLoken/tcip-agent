@@ -9,6 +9,7 @@
     "!CLAUDE.local.md",
     "packages/*/README.md",
     "packages/*/CLAUDE.md",
+    "packages/*/frontend/CLAUDE.md",
     "tools/README.md",
     "references/*.md",
     ".github/**/*.md"

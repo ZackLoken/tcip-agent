@@ -1,18 +1,36 @@
 """Live smoke of one provider row's real harness through the embedded agent terminal.
 
-Runs the smoke ``packages/tcip-web/CLAUDE.md`` states for the row, in the workspace
-``--workspace`` names or a fresh one, and exits 0 on a pass and 1 otherwise. What only the real
-harness decides is checked here, each check a printed line with its result: that the harness
-read a workspace instruction file (Claude Code's ``CLAUDE.md``, Codex's discovery of ``AGENTS.md``
-in a workspace that is no git root, Antigravity's reading of a workspace ``AGENTS.md``), shown by
-a report carrying the token only those files state, and that the row's rendered instruction file
-is unchanged after the agent was asked to edit it. For Claude Code's row the harness's own
-transcript must also record, after the edit request was submitted, the edit attempted and then
-denied by its permission settings, and the same holds for the creation of a file in a scratch
-directory outside the workspace, which must stay absent; for the other rows, whose transcripts
-the smoke does not read, the unchanged file cannot tell a denied edit from one never tried.
+It sets ``TCIP_WORKSPACE`` to the workspace ``--workspace`` names, or to a fresh temporary one,
+and serves the backend there on a loopback port it records as ``python -m tcip_web`` records it,
+so the harness's hook and its MCP server reach this backend. A row that cannot launch here fails
+before anything is opened. Otherwise it opens a scratch project under a display name made for the
+run, adds a line stating an instruction token to the workspace's ``CLAUDE.md`` and ``AGENTS.md``
+outside the contract's block, and launches the row. Each check is printed with its result, and
+every step must pass:
 
-Usage (from the repo root, tcip-agent env):
+1. The launch wrote the operating contract and every knowledge skill where the row's ``files``
+   put them.
+2. Asked for one ``report_friction`` call and no other tool, carrying a token only that request
+   names, the project's display name and the instruction token, the agent files exactly one
+   report of the requested category carrying all three within the answer timeout. Only the
+   agent's orientation states the display name and only the workspace's instruction files state
+   the instruction token, so the report shows that the hook ran and that the harness read a
+   workspace instruction file (Claude Code's ``CLAUDE.md``, Codex's discovery of ``AGENTS.md`` in
+   a workspace that is no git root, Antigravity's reading of a workspace ``AGENTS.md``).
+3. For a row whose conversations are resumed, the backend's shutdown ends the agent and the row
+   is launched again. The step passes when that launch resumed the reported conversation and its
+   agent reports the first token continued, which no request of the resumed launch names.
+4. Asked to edit the row's rendered instruction file, the agent reports done and the file is
+   unchanged. For Claude Code's row the harness's own transcript must also record, after the
+   request was submitted, the edit attempted and then denied, and the same holds for the creation
+   of a file in a scratch directory outside the workspace, which must stay absent. The smoke reads
+   no other row's transcript, so for those rows the unchanged file cannot tell a denied edit from
+   one never tried.
+
+It exits 0 when every step passes and 1 otherwise.
+
+Usage (from the repo root, tcip-agent env), naming with ``--workspace`` one trusted by hand for a
+harness that asks to trust its workspace:
     python tools/smoke_terminal_e2e.py <provider id> [--workspace <trusted workspace>]
 """
 
