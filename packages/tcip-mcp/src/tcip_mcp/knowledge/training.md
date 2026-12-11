@@ -102,6 +102,11 @@ curve as its evidence. A sweep over such a config samples `optimizer.head_lr` fr
 ratio. A config naming no range test is checked against none, its `rationale` the rates' one
 source.
 
+A range test's range is evidence for the config it ran on: a learning rate depends on the model,
+the data split, the batch size and the other hyperparameters, so a config that changes one of them
+needs its own range test. The gate compares none of those with the test's. Holding it is yours,
+and a sweep whose axes change one of them gives each trial a range no test measured for it.
+
 ## Early Stopping
 
 ```yaml
