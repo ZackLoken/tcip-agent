@@ -541,7 +541,7 @@ def test_list_reports_the_record_across_four_project_states(
     """
     import tcip_store
     from tcip_mcp.project_record import project_record_key
-    from tcip_store.file_backend import database_file
+    from tcip_store import database_file
     from tcip_web.routes.projects import ReadProject, UnreadProject
     from tests._record_damage_fixtures import UNDECODABLE, damage_record
     from tests._web_fixtures import INVARIANCES

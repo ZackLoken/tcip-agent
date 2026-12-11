@@ -3,15 +3,32 @@
 Not a Python package (no `__init__.py`); each file is an entry point run with
 `python tools/<name>.py`, or from the repository root as `python -m tools.<name>` when it imports
 the test suite's helpers or another tool. Read a script's own module docstring and `--help` for
-exact usage; this index only says what each does. CI and development tooling only; the operator
-commands a breeder or an operator runs against a project are documented in `README.md`'s Running
-section instead.
+exact usage; this index says what each does, and for `cross_family_ask.py` how a run is made and
+read. CI and development tooling only; the operator commands a breeder or an operator runs against
+a project are documented in `README.md`'s Running section instead.
 
 - `gate_baseline.py` - runs CI's own jobs locally; its module docstring says which jobs and steps
   it leaves out.
 - `cross_family_ask.py` - poses one question to several agent harnesses and records comparable
   answers; its module docstring and `--help` say which families it runs, under which conditions,
-  and what each run records.
+  and what each run records. How a run is made and read:
+  - Never pipe it. It prints its verdict last, `RUN OK` or `RUN FAILED`, and exits 1 on a failed
+    run, so a pipeline takes the other command's status.
+  - A run's verdict is that line and the lines after it, which give each faulted family with its
+    `fault`. Without `--serial`, a family whose run raised an error has no `meta.json`, and its row
+    is in `summary.json`; a refusal (`SystemExit`) inside a family's run, and under `--serial` any
+    raise, ends the command before it writes `summary.json` or a verdict. A `meta.json`'s
+    `exit_code` is the harness's, or -1 or -2 for a timeout or a failed launch.
+  - A review prompt ends with a sentence requiring the whole answer in the final message and
+    forbidding plan mode and any file write. Without it the claude family may compose its answer
+    as a file, which the tool recovers only from a write it was refused.
+  - A prompt limits what a run may change and never forbids shell commands, since Codex reads
+    files through its shell.
+  - A family whose run the vendor cut off is run again once, with the prompt unchanged, under a
+    new question id, since a run folder that exists is refused.
+  - The cause of an Antigravity run with no answer is in that run's `stderr.txt`.
+  - A report of a run gives each family's model and effort as its `meta.json` records them, in
+    `model_resolved` and `effort_requested`.
 - `cold_walkthrough.py` - serves the built web app over a harness root's scratch workspace through
   `serve_capture_app.py`, runs one cold reader through `cross_family_ask.py`'s `browser-only`
   condition, prompted with a goal file's text and the page's address from a new empty folder, and
@@ -39,13 +56,12 @@ section instead.
   serve for scenes it makes in a scratch session (`fixture_session.py`), the fixtures the frontend
   tests read; its module docstring names the scenes. Run after changing what those routes serve;
   `tests/test_generated_frontend_fixtures.py` holds each file to what a regeneration serves.
-- `generate_harness_discovery.py` - writes the repository's `.claude/skills/<name>/SKILL.md` and
-  `.agents/skills/<name>/SKILL.md` files and the operating contract's block in `AGENTS.md` through
-  `tcip_mcp.knowledge.harness_files`, the writer every terminal launch runs in the workspace, and
-  the Claude row's `Edit` denials, from each provider row's harness files and the store's state
-  directory, and its `WebFetch` grants. Run after adding, renaming, or re-describing a document,
-  changing the operating contract or a row's harness files;
-  `tests/test_harness_discovery_generated.py` fails when a checked-in generated file is stale.
+- `generate_harness_discovery.py` - writes the Claude row's settings file: its `Edit` denials,
+  from each provider row's harness files and the store's state directory, and its `WebFetch`
+  grants, from the `cv-research` document's source list. Run after changing a row's harness files,
+  the state directory or that source list; `tests/test_harness_discovery_generated.py` fails when
+  the checked-in file is stale, and when the repository tracks a skill or the operating contract's
+  block, which a terminal launch alone writes, into the workspace.
 - `verify_skill_tools.py` - guardrail holding every tool name in agent-facing prose to the MCP tool
   registry: a fabrication check over every table whose header's first column is "Tool", and an
   orphan check for a registered tool no surface names anywhere.

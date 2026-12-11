@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tcip_store.sqlite_backend import SqliteBackend
+    from tcip_store import SqliteBackend
 
 SHORT_WAIT_S = 0.3
 """A lock wait well under the driver's own connect default of 5 s, so the two are told apart."""

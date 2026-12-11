@@ -256,7 +256,7 @@ def test_build_workspace_worksheet_ignores_non_project_dirs(
 
 def test_workspace_mode_never_writes_anything(tmp_path: Path) -> None:
     """A workspace worksheet leaves a project's ``.tcip`` files unchanged, bookkeeping aside."""
-    from tcip_store.file_backend import is_bookkeeping
+    from tcip_store import is_bookkeeping
 
     distill = _load_distill()
     proj_a = tmp_path.parent / "proj_a"

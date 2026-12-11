@@ -116,7 +116,7 @@ def test_draw_splits_selection_document_golden(tmp_path: Path) -> None:
     """
     from tcip_mcp.pipelines.data.selection import read_selection
     from tcip_mcp.tools.data_tools import draw_splits
-    from tcip_store.file_backend import is_bookkeeping
+    from tcip_store import is_bookkeeping
 
     root = _multi_source_dataset(tmp_path / "ds")
     out = tmp_path / "s"

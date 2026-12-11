@@ -1,19 +1,20 @@
 {
   // The Markdown gate over the documents an adopter reads: the root documents, the packages'
   // and tools' READMEs and CLAUDE.md files, the references index and the GitHub templates.
-  // Generated files (AGENTS.md, the skills under .claude and .agents) and the knowledge documents
-  // the generated skills mirror are outside it.
+  // AGENTS.md, one line pointing other harnesses at CLAUDE.md, carries no heading and is outside
+  // it, as are the knowledge documents.
   "globs": [
     "*.md",
     "!AGENTS.md",
     "!CLAUDE.local.md",
     "packages/*/README.md",
     "packages/*/CLAUDE.md",
+    "packages/*/frontend/CLAUDE.md",
     "tools/README.md",
     "references/*.md",
     ".github/**/*.md"
   ],
-  "ignores": ["node_modules", ".claude", ".agents"],
+  "ignores": ["node_modules", ".claude"],
   "config": {
     "default": true,
     // 100 columns, where the tree's prose and ruff.toml's gate sit; a table row or a code

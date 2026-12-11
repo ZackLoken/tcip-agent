@@ -266,54 +266,6 @@ def test_the_tool_through_a_handshake_answers_the_functions_findings_and_leaves_
     assert audit_rows(root) == before
 
 
-def test_diagnosing_a_rollback_journal_database_changes_and_locks_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``diagnose_project`` reads a database in rollback-journal mode as it is.
-
-    The project's database, its connections released, is put in rollback-journal mode, as a
-    writer other than this store would leave it. Diagnosing it through a client's handshake
-    takes no transition lock, leaves the file's bytes and its journal mode as they were, and
-    leaves no ``-wal`` or ``-shm`` beside it.
-    """
-    import tcip_store as ts
-    from tcip_store import sqlite_backend
-    from tcip_store.file_backend import _DATABASE_SIDECARS, database_file
-    from tests._record_damage_fixtures import released_into_rollback_journal
-    from tests.test_store_contract import _journal_mode
-
-    date = "2026-03-04"
-    root, images = _layout_project(tmp_path, date)
-    label_image(
-        write_image(images / "IMG_E.JPG", (32, 32)),
-        [],
-        32,
-        32,
-    )
-    bound = binding_for(root)
-    released_into_rollback_journal(root)
-    db = database_file(str(root))
-    held: list[str] = []
-    real_lock = sqlite_backend.transition_lock
-
-    def counted(root: str, **kwargs: float) -> object:
-        held.append(root)
-        return real_lock(root, **kwargs)
-
-    monkeypatch.setattr(sqlite_backend, "transition_lock", counted)
-    before = db.read_bytes()
-
-    assert _messages(_answered(bound), "IMG_E")
-    ts.release_root(root)
-
-    assert held == []
-    assert db.read_bytes() == before
-    assert _journal_mode(db) == "delete"
-    assert not [
-        name for name in _DATABASE_SIDECARS if db.with_name(name).exists()
-    ]
-
-
 def test_an_unmarked_empty_label_is_named_by_its_capture_and_stem(
     tmp_path: Path,
 ) -> None:
@@ -695,7 +647,7 @@ def test_a_diagnosis_reads_a_bucket_reviewed_on_two_images_once(
 ) -> None:
     """A diagnosis reads the record of a bucket with two verdict shards once, at the store."""
     from tcip_mcp.dataset_layout import PREDICTION_BUCKETS
-    from tcip_store.sqlite_backend import SqliteBackend
+    from tcip_store import SqliteBackend
 
     root, images = _layout_project(tmp_path, "2026-03-04")
     name = _reviewed_bucket(root, images, ("IMG_A", "IMG_B"))

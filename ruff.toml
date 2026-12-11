@@ -19,7 +19,7 @@ preview = true
 
 # E, W: pycodestyle. N: pep8-naming. F: pyflakes. B033: a duplicate set value. I: import order.
 # UP: the modern syntax for the Python this runs on. D: pydocstyle. ANN: every signature typed.
-select = ["E", "W", "N", "F", "B033", "I", "UP", "D", "ANN"]
+select = ["E", "W", "N", "F", "B033", "I", "UP", "D", "ANN", "TID251"]
 
 [lint.pydocstyle]
 convention = "pep257"
@@ -33,7 +33,23 @@ max-line-length = 100
 known-first-party = ["tcip_store", "tcip_annotation", "tcip_mcp", "tcip_web", "tests", "tools"]
 combine-as-imports = true
 
+[lint.flake8-tidy-imports.banned-api]
+# TID251: code outside tcip-store imports its __all__, never a submodule; each is listed.
+"tcip_store.errors".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.file_backend".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.model".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.refusal".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.sqlite_backend".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.store".msg = "import tcip_store's public names, never a submodule"
+"tcip_store.values".msg = "import tcip_store's public names, never a submodule"
+
 [lint.per-file-ignores]
 # E402: `pytest.importorskip` precedes imports in dependency-gated test files. D100 to D107: a
 # test module, class or function needs no docstring; one it carries takes the D rules' shape.
 "tests/**" = ["E402", "D100", "D101", "D102", "D103", "D104", "D105", "D107"]
+# TID251: tcip-store's own modules, and its backend tests: contract, worker, damage, lost store.
+"packages/tcip-store/src/**" = ["TID251"]
+"tests/_record_damage_fixtures.py" = ["TID251"]
+"tests/_store_worker.py" = ["TID251"]
+"tests/test_a_lost_store_is_refused_until_restart.py" = ["TID251"]
+"tests/test_store_contract.py" = ["TID251"]

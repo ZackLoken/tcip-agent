@@ -198,7 +198,7 @@ def scalar_constants() -> dict[str, int | str]:
     from tcip_annotation.json_io import PERSON_NAME_RULE
     from tcip_mcp.dataset_layout import UNDATED_BUCKET
     from tcip_mcp.pipelines.training.tensorboard_manager import RELOAD_SELECTOR
-    from tcip_store.values import NOT_FINITE_SUFFIX
+    from tcip_store import NOT_FINITE_SUFFIX
     from tcip_web.routes.images import (
         IMAGE_ERROR_HEADER,
         OVERVIEWS_REQUIRED,

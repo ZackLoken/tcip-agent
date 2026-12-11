@@ -20,7 +20,7 @@ pytest.importorskip("torchvision")
 from tcip_mcp.dataset_layout import image_dir
 from tcip_mcp.project_paths import project_state_dir
 from tcip_mcp.tools.doctor_tools import diagnose_project
-from tcip_store.file_backend import database_file
+from tcip_store import database_file
 from tests import _trait_fixtures as fx
 from tests._producer_fixtures import write_image
 from tests._record_damage_fixtures import unopenable_database

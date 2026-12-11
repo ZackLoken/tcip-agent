@@ -1096,7 +1096,7 @@ def test_direction_by_metric_matches_evaluate_and_governing_counts(
         evaluate,
         governing_counts,
     )
-    from tcip_store.values import NOT_FINITE_SUFFIX
+    from tcip_store import NOT_FINITE_SUFFIX
     from tests import bespoke_models
     from tests._chain_fixtures import band_statistics, detector_values
     from tests._producer_fixtures import painted_array

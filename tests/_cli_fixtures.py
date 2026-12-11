@@ -16,7 +16,8 @@ def run_tcip(
 ) -> subprocess.CompletedProcess:
     """Run ``tcip <command> <args>`` through the console dispatcher in a child process.
 
-    The child starts in ``cwd``. Returns the finished process with its output as text.
+    The dispatcher runs as a module, so the suite needs no installed console script. The child
+    starts in ``cwd``. Returns the finished process with its output as text.
     """
     return subprocess.run(
         [sys.executable, "-m", "tcip_web.cli", command, *args],

@@ -486,7 +486,7 @@ def state_capture_date(
         PROPOSAL_STAGING_STORE,
         proposal_staging_key,
     )
-    from tcip_store.file_backend import lock_file_for
+    from tcip_store import lock_file_for
 
     record_keys = (
         dataset_layout.label_key,

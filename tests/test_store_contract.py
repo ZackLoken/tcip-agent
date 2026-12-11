@@ -2237,3 +2237,50 @@ def test_two_processes_writing_a_blob_from_one_token_produce_one_winner_and_one_
         )
     assert sorted(outcomes) == ["VersionConflictError", "written"]
     assert path.read_bytes() in (b"first", b"second")
+
+
+def test_diagnosing_a_rollback_journal_database_changes_and_locks_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``diagnose_project`` reads a database in rollback-journal mode as it is.
+
+    The project's database, its connections released, is put in rollback-journal mode, as a
+    writer other than this store would leave it. Diagnosing it through a client's handshake
+    takes no transition lock, leaves the file's bytes and its journal mode as they were, and
+    leaves no ``-wal`` or ``-shm`` beside it.
+    """
+    from tcip_mcp.server import binding_for
+    from tcip_store import sqlite_backend
+    from tests._producer_fixtures import label_image, write_image
+    from tests.test_doctor import _answered, _layout_project, _messages
+
+    date = "2026-03-04"
+    root, images = _layout_project(tmp_path, date)
+    label_image(
+        write_image(images / "IMG_E.JPG", (32, 32)),
+        [],
+        32,
+        32,
+    )
+    bound = binding_for(root)
+    released_into_rollback_journal(root)
+    db = database_file(str(root))
+    held: list[str] = []
+    real_lock = sqlite_backend.transition_lock
+
+    def counted(root: str, **kwargs: float) -> object:
+        held.append(root)
+        return real_lock(root, **kwargs)
+
+    monkeypatch.setattr(sqlite_backend, "transition_lock", counted)
+    before = db.read_bytes()
+
+    assert _messages(_answered(bound), "IMG_E")
+    ts.release_root(root)
+
+    assert held == []
+    assert db.read_bytes() == before
+    assert _journal_mode(db) == "delete"
+    assert not [
+        name for name in _DATABASE_SIDECARS if db.with_name(name).exists()
+    ]

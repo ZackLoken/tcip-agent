@@ -41,7 +41,7 @@ def _held(root: Path, *, but: set[str]) -> dict[tuple, object]:
 
     Each is read through the seam and keyed by root relative to ``root``, store and parts.
     """
-    from tcip_store.file_backend import database_roots
+    from tcip_store import database_roots
 
     return {
         (base.relative_to(root).as_posix(), store, key.parts): (

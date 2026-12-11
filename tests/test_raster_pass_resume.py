@@ -133,9 +133,7 @@ def _published(raster_path: Path, bucket: str) -> bool:
 
 def _interrupt_after_one_batch(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the store's replace raise on the second raster-pass batch record it is handed."""
-    import tcip_store.store as store_mod
-
-    real_replace = store_mod.replace
+    real_replace = tcip_store.replace
     seen = {"batches": 0}
 
     def _flaky_replace(
@@ -151,7 +149,7 @@ def _interrupt_after_one_batch(monkeypatch: pytest.MonkeyPatch) -> None:
                 raise RuntimeError("simulated crash mid-pass")
         return real_replace(key, value, **kw)
 
-    monkeypatch.setattr(store_mod, "replace", _flaky_replace)
+    monkeypatch.setattr(tcip_store, "replace", _flaky_replace)
 
 
 def _interrupted(
@@ -448,15 +446,14 @@ def test_resume_refuses_when_the_recorded_identity_carries_an_extra_top_level_ke
     The refusal names the extra key, ``future_field``.
     """
     from tcip_mcp.tools.inference_tools import _progress_key
-    from tcip_store import store
 
     ckpt, raster_path = _setup(tmp_path)
     bucket = "preds/2026-01-01"
     _interrupted(tmp_path, monkeypatch, bucket, ckpt, raster_path)
     identity_key = _progress_key(tmp_path, tmp_path / "ds", bucket, "identity")
-    body = dict(store.read(identity_key))
+    body = dict(tcip_store.read(identity_key))
     body["future_field"] = "a value this reader does not expect"
-    with store.transaction(identity_key) as txn:
+    with tcip_store.transaction(identity_key) as txn:
         txn.write(identity_key, body)
 
     result = _run(tmp_path, ckpt, raster_path, bucket, resume=True)

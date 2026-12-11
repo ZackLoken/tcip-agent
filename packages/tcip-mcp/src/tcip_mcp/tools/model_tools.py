@@ -236,7 +236,7 @@ def ranked_registered_model(
     direction, every entry stamped with ``metric`` unverified, none stamped with it.
     """
     from tcip_mcp.pipelines.schemas import declared_direction
-    from tcip_store.values import NOT_FINITE_SUFFIX
+    from tcip_store import NOT_FINITE_SUFFIX
 
     if not metric:
         return {
