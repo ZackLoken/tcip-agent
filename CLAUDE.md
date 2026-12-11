@@ -72,10 +72,12 @@ or schema that provides one may be replaced, as long as the guarantee holds.
 - Code outside `packages/tcip-store` imports `tcip_store`'s public names, the ones its
   `__init__.py` lists in `__all__`, never a submodule.
 - Only a module under `packages/tcip-mcp/src/tcip_mcp/pipelines/` imports torch or torchvision at
-  its top. Every other module under `packages/` imports them, and any such module of that folder,
-  inside the function that uses it, so the MCP server starts whether or not torch is installed.
-- The web backend acts on the project it has open, but where `packages/tcip-web/CLAUDE.md` says
-  otherwise, and the MCP server on the project `packages/tcip-mcp/src/tcip_mcp/server.py` binds.
+  its top. Every other module under `packages/` imports them, and imports any module of that
+  folder that does, inside the function that uses it, so the MCP server starts whether or not
+  torch is installed.
+- The web backend acts on the project it has open, except where `packages/tcip-web/CLAUDE.md`
+  says otherwise, and the MCP server on the project `packages/tcip-mcp/src/tcip_mcp/server.py`
+  binds.
   Every other entry point obtains its project once and passes it to what it calls.
 - Code follows SOLID where a departure would cost a caller or a maintainer something today. An
   abstraction for a case that cannot occur is no fix, and "one fact has one spelling" is the
