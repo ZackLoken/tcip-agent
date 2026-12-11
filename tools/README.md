@@ -14,9 +14,11 @@ a project are documented in `README.md`'s Running section instead.
   and what each run records. How a run is made and read:
   - Never pipe it. It prints its verdict last, `RUN OK` or `RUN FAILED`, and exits 1 on a failed
     run, so a pipeline takes the other command's status.
-  - A run's verdict is that line, which names each faulted family and its `fault`. A family whose
-    run raised has no `meta.json`, and its row is in `summary.json`. A `meta.json`'s `exit_code` is
-    the harness's, or -1 or -2 for a timeout or a failed launch.
+  - A run's verdict is that line and the lines after it, which give each faulted family with its
+    `fault`. Without `--serial`, a family whose run raised an error has no `meta.json`, and its row
+    is in `summary.json`; a refusal (`SystemExit`) inside a family's run, and under `--serial` any
+    raise, ends the command before it writes `summary.json` or a verdict. A `meta.json`'s
+    `exit_code` is the harness's, or -1 or -2 for a timeout or a failed launch.
   - A review prompt ends with a sentence requiring the whole answer in the final message and
     forbidding plan mode and any file write. Without it the claude family may compose its answer
     as a file, which the tool recovers only from a write it was refused.
