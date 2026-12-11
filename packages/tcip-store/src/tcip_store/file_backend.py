@@ -142,30 +142,6 @@ def path_lock(
         thread_lock.release()
 
 
-def remove_lock_file(path: Path | str) -> None:
-    """Remove the lock file beside ``path``, taking no lock; absence is not an error."""
-    lock_file_for(path).unlink(missing_ok=True)
-
-
-@contextmanager
-def transient_path_lock(
-    path: Path | str, *, timeout_s: float = DEFAULT_LOCK_TIMEOUT_S
-) -> Generator[None]:
-    """Hold ``path``'s lock (:func:`path_lock`), then remove its lock file once it is released.
-
-    The file is removed whether the block returns or raises. A wait that runs out raises
-    ``filelock``'s own ``Timeout`` and removes nothing, since the file is then another holder's.
-    """
-    held = False
-    try:
-        with path_lock(path, timeout_s=timeout_s):
-            held = True
-            yield
-    finally:
-        if held:
-            remove_lock_file(path)
-
-
 def database_file(root: str) -> Path:
     """Return where a root's database sits, whether or not one exists."""
     return require_absolute_root(root) / ".tcip" / DATABASE_FILENAME

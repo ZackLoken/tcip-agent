@@ -828,7 +828,7 @@ def _sweep_free_locked_leftovers(imports_root: Path) -> None:
     """
     from filelock import Timeout as _LockTimeout
 
-    from tcip_store import transient_path_lock
+    from tcip_store import lock_file_for, path_lock
 
     if not imports_root.is_dir():
         return
@@ -836,10 +836,11 @@ def _sweep_free_locked_leftovers(imports_root: Path) -> None:
         if not entry.is_dir():
             continue
         try:
-            with transient_path_lock(entry, timeout_s=0):
+            with path_lock(entry, timeout_s=0):
                 shutil.rmtree(entry, ignore_errors=True)
         except _LockTimeout:
             continue
+        lock_file_for(entry).unlink(missing_ok=True)
 
 
 def _move_staging_onto_destination(
@@ -902,7 +903,11 @@ def import_project(bundle_path: str, destination: str) -> dict:
     from filelock import Timeout as _LockTimeout
 
     from tcip_mcp.audit import record_event_or_raise
-    from tcip_store import DEFAULT_LOCK_TIMEOUT_S, transient_path_lock
+    from tcip_store import (
+        DEFAULT_LOCK_TIMEOUT_S,
+        lock_file_for,
+        path_lock,
+    )
 
     try:
         bp, dest = (
@@ -933,7 +938,7 @@ def import_project(bundle_path: str, destination: str) -> dict:
     staging = imports_root / uuid.uuid4().hex
     result: dict = {}
     try:
-        with transient_path_lock(staging, timeout_s=DEFAULT_LOCK_TIMEOUT_S):
+        with path_lock(staging, timeout_s=DEFAULT_LOCK_TIMEOUT_S):
             try:
                 result = _run_import_into_staging(bp, staging, dest)
             finally:
@@ -944,6 +949,8 @@ def import_project(bundle_path: str, destination: str) -> dict:
         return {
             "error": f"could not lock a fresh staging directory at {staging}"
         }
+    finally:
+        lock_file_for(staging).unlink(missing_ok=True)
     if "error" not in result:
         record_event_or_raise(
             "import_project",
