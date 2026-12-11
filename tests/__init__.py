@@ -1,19 +1,34 @@
 """The test suite and the helpers its tests share.
 
-It carries the root of the repository its tests read files from, the launcher of a child test
-session, the browser's package, its install, its sources, its formatter, the writer of its
-generated files and its Node scripts with their runner, the names the person rule is tested on,
-and the reader of the CSV files its tests deliver.
+It carries the root of the repository its tests read files from, the lister of a repository's
+tracked files, the launcher of a child test session, the browser's package, its install, its
+sources, its formatter, the writer of its generated files and its Node scripts with their runner,
+the names the person rule is tested on, and the reader of the CSV files its tests deliver.
 """
 
 import csv
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 """The repository this suite belongs to."""
+
+
+def tracked(root: Path, pathspecs: Iterable[str]) -> list[str]:
+    """Return the files the index of the repository at ``root`` holds under ``pathspecs``.
+
+    Each is relative to ``root``, in git's order; no pathspec lists every file.
+    """
+    return subprocess.run(
+        ["git", "ls-files", "--", *pathspecs],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
 
 
 def child_pytest(

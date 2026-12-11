@@ -3,15 +3,30 @@
 Not a Python package (no `__init__.py`); each file is an entry point run with
 `python tools/<name>.py`, or from the repository root as `python -m tools.<name>` when it imports
 the test suite's helpers or another tool. Read a script's own module docstring and `--help` for
-exact usage; this index only says what each does. CI and development tooling only; the operator
-commands a breeder or an operator runs against a project are documented in `README.md`'s Running
-section instead.
+exact usage; this index says what each does, and for `cross_family_ask.py` how a run is made and
+read. CI and development tooling only; the operator commands a breeder or an operator runs against
+a project are documented in `README.md`'s Running section instead.
 
 - `gate_baseline.py` - runs CI's own jobs locally; its module docstring says which jobs and steps
   it leaves out.
 - `cross_family_ask.py` - poses one question to several agent harnesses and records comparable
   answers; its module docstring and `--help` say which families it runs, under which conditions,
-  and what each run records.
+  and what each run records. How a run is made and read:
+  - Never pipe it. It prints its verdict last, `RUN OK` or `RUN FAILED`, and exits 1 on a failed
+    run, so a pipeline takes the other command's status.
+  - A run's verdict is that line, which names each faulted family and its `fault`. A family whose
+    run raised has no `meta.json`, and its row is in `summary.json`. A `meta.json`'s `exit_code` is
+    the harness's, or -1 or -2 for a timeout or a failed launch.
+  - A review prompt ends with a sentence requiring the whole answer in the final message and
+    forbidding plan mode and any file write. Without it the claude family may compose its answer
+    as a file, which the tool recovers only from a write it was refused.
+  - A prompt limits what a run may change and never forbids shell commands, since Codex reads
+    files through its shell.
+  - A family whose run the vendor cut off is run again once, with the prompt unchanged, under a
+    new question id, since a run folder that exists is refused.
+  - The cause of an Antigravity run with no answer is in that run's `stderr.txt`.
+  - A report of a run gives each family's model and effort as its `meta.json` records them, in
+    `model_resolved` and `effort_requested`.
 - `cold_walkthrough.py` - serves the built web app over a harness root's scratch workspace through
   `serve_capture_app.py`, runs one cold reader through `cross_family_ask.py`'s `browser-only`
   condition, prompted with a goal file's text and the page's address from a new empty folder, and
