@@ -672,9 +672,9 @@ def write_archive(
     identical bundle as a tree for a :class:`TreeBundle`.
 
     The bundle is every file under the project but the store's own bookkeeping
-    (:func:`tcip_store.file_backend.is_bookkeeping`), each under its path relative to the
+    (:func:`tcip_store.is_bookkeeping`), each under its path relative to the
     project, each store database as the consistent copy
-    :func:`tcip_store.sqlite_backend.copy_database` takes, and without the checkpoints
+    :func:`tcip_store.copy_database` takes, and without the checkpoints
     :func:`~tcip_mcp.model_registry.checkpoint_files` names unless ``include_models``;
     ``checkpoints_excluded`` counts those left out. A write that fails removes the destination.
 
@@ -713,12 +713,12 @@ def write_archive(
     from contextlib import ExitStack
 
     from tcip_mcp.model_registry import checkpoint_files
-    from tcip_store.file_backend import (
+    from tcip_store import (
+        copy_database,
         database_file,
         database_roots,
         is_bookkeeping,
     )
-    from tcip_store.sqlite_backend import copy_database
 
     checkpoints = frozenset() if include_models else checkpoint_files(project)
     files = [
@@ -828,7 +828,7 @@ def _sweep_free_locked_leftovers(imports_root: Path) -> None:
     """
     from filelock import Timeout as _LockTimeout
 
-    from tcip_store.file_backend import lock_file_for, path_lock
+    from tcip_store import lock_file_for, path_lock
 
     if not imports_root.is_dir():
         return
@@ -849,9 +849,9 @@ def _move_staging_onto_destination(
     """Rename the staged tree onto ``dest``, re-checking emptiness immediately before the rename.
 
     Both the empty-destination removal and the rename itself run under
-    ``tcip_store.file_backend.retry_while_denied``'s budget.
+    ``tcip_store.retry_while_denied``'s budget.
     """
-    from tcip_store.file_backend import retry_while_denied
+    from tcip_store import retry_while_denied
 
     def _prepare_and_rename() -> None:
         if dest.exists():
@@ -879,7 +879,7 @@ def import_project(bundle_path: str, destination: str) -> dict:
     (:func:`_stage_bundle`), so the two are read back exactly alike below this point.
 
     The door extracts into a private staging directory, refusing a member that would escape it or
-    that is the store's own bookkeeping (:func:`tcip_store.file_backend.is_bookkeeping`), then
+    that is the store's own bookkeeping (:func:`tcip_store.is_bookkeeping`), then
     renames the staged tree onto ``destination``.
 
     ``destination`` must not already exist, or must be an empty directory: this door merges nothing
@@ -903,7 +903,7 @@ def import_project(bundle_path: str, destination: str) -> dict:
     from filelock import Timeout as _LockTimeout
 
     from tcip_mcp.audit import record_event_or_raise
-    from tcip_store.file_backend import (
+    from tcip_store import (
         DEFAULT_LOCK_TIMEOUT_S,
         lock_file_for,
         path_lock,
@@ -967,7 +967,7 @@ def _run_import_into_staging(bp: Path, staging: Path, dest: Path) -> dict:
     Returns the import's response dict, an ``{"error": ...}`` on any refusal.
     """
     from tcip_mcp.model_registry import registry_checkpoint_disclosures
-    from tcip_store.file_backend import DEFAULT_LOCK_TIMEOUT_S, is_bookkeeping
+    from tcip_store import DEFAULT_LOCK_TIMEOUT_S, is_bookkeeping
 
     try:
         files_extracted = _stage_bundle(bp, staging)

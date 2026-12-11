@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict
 
+import tcip_store
 from tcip_mcp.model_registry import (
     Producer,
     RegistryEntry,
@@ -36,7 +37,6 @@ from tcip_store import (
     VersionConflictError,
     canonical_path,
     read_record,
-    store,
 )
 
 if TYPE_CHECKING:
@@ -189,7 +189,7 @@ def infer(
     try:
         recorded = (
             read_record(
-                store.read,
+                tcip_store.read,
                 _progress_key(project, root, bucket, "identity"),
                 RasterPassIdentity,
                 _progress_place(root, bucket, "identity"),
@@ -280,7 +280,7 @@ def infer(
                 "dry_run": True,
                 "dataset_root": str(root),
                 "bucket": bucket,
-                "bucket_exists": store.exists(bucket_key(root, bucket)),
+                "bucket_exists": tcip_store.exists(bucket_key(root, bucket)),
                 "execution": EXECUTION_RECORD.dump_python(
                     p.execution, mode="json"
                 ),
@@ -485,7 +485,7 @@ def _progress_keys(project: Path, root: Path, bucket: str) -> list[Key]:
 
     The pass is a raster pass over the dataset ``root``.
     """
-    return store.keys(
+    return tcip_store.keys(
         RASTER_PASS_PROGRESS_STORE,
         str(project),
         (canonical_path(root), bucket),
@@ -515,7 +515,7 @@ def _raster_pass(
     if resumed:
         batches = [
             read_record(
-                store.read,
+                tcip_store.read,
                 key,
                 SliceBatch,
                 _progress_place(root, bucket, key.parts[-1]),
@@ -531,14 +531,14 @@ def _raster_pass(
             predictions=[d for b in batches for d in b.predictions],
         )
     else:
-        store.replace(
+        tcip_store.replace(
             _progress_key(project, root, bucket, "identity"),
             identity.model_dump(mode="json"),
             expect=Version.ABSENT,
         )
 
     def record(start: int, _end: int, batch: SliceBatch) -> None:
-        store.replace(
+        tcip_store.replace(
             _progress_key(project, root, bucket, f"batch-{start:06d}"),
             batch.model_dump(mode="json"),
             expect=Version.ABSENT,
@@ -564,7 +564,7 @@ def _clear_raster_pass_progress(
     keys = _progress_keys(project, root, bucket)
     if not keys:
         return
-    with store.transaction(*keys) as txn:
+    with tcip_store.transaction(*keys) as txn:
         for key in keys:
             txn.delete(key)
 

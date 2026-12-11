@@ -80,6 +80,7 @@ from tcip_mcp.registry_paths import (
 )
 from tcip_mcp.workspace import path_segment
 from tcip_store import (
+    NOT_FINITE_SUFFIX,
     FiniteJsonValue,
     ReadRefusedError,
     RefusedRead,
@@ -88,13 +89,13 @@ from tcip_store import (
     encode_log_line,
     encode_record,
     finite_number,
+    is_sharing_violation,
     non_finite_state,
+    retry_while_denied,
     stored_numbers,
     unreadable,
     validated,
 )
-from tcip_store.file_backend import is_sharing_violation, retry_while_denied
-from tcip_store.values import NOT_FINITE_SUFFIX
 
 if TYPE_CHECKING:
     from tcip_mcp.pipelines.schemas import TrainConfigSchema
@@ -610,7 +611,7 @@ def append_row(path: Path, row: MetricsRow) -> None:
 
 SHARING_RETRY_BUDGET_S = 0.35
 """Provisional, chosen rather than measured: how long a record read keeps retrying a sharing
-violation (``tcip_store.file_backend.retry_while_denied``) before raising it."""
+violation (``tcip_store.retry_while_denied``) before raising it."""
 
 
 def read_record(path: Path) -> JsonValue:

@@ -49,7 +49,7 @@ def protected_paths() -> list[str]:
     each provider row's `files`, its instruction file unless it sits in a directory another
     path names, and the directory its skills sit in, each directory with everything under it.
     """
-    from tcip_store.file_backend import database_file
+    from tcip_store import database_file
     from tcip_web.terminal import PROVIDERS
 
     state = database_file(str(REPO_ROOT)).parent.relative_to(REPO_ROOT)

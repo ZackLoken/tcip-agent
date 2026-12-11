@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tcip_mcp.pipelines.eval_output import PREDICTION_KEY, prediction
 from tcip_mcp.pipelines.model_build import ContractDims
-from tcip_store.values import finite_or_none
+from tcip_store import finite_or_none
 
 if TYPE_CHECKING:
     from collections.abc import Callable
