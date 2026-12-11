@@ -1,4 +1,4 @@
-"""The storage seam's public surface: module functions over the one backend a process binds."""
+"""Module functions over the one storage backend a process binds."""
 
 from __future__ import annotations
 
