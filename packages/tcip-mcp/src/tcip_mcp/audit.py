@@ -52,7 +52,8 @@ class MutationCommittedWithoutAuditLineError(_CommittedUnrecordedError):
 class AuditEntryNotWrittenError(_CommittedUnrecordedError):
     """A mutation recorded outside ``@audited`` committed, and the append for it failed.
 
-    ``arguments`` are the facts the unwritten line would have carried.
+    ``arguments`` are the facts the unwritten line would have carried. A caller whose line precedes
+    its change says nothing was committed, never this error's sentence.
     """
 
     def __init__(
