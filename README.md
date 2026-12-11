@@ -9,10 +9,10 @@ examples, confirms or corrects the model, confirms what each trait means, and re
 Who it's for: plant breeders, not CV engineers. They know their crops and traits; they don't write
 PyTorch or make CV decisions. The platform supplies what the agent cannot otherwise know (the
 primitives and their interfaces, the trait definitions, the scientific rails, the data in hand) and
-leaves the method to the agent's own reasoning. There are two users and two surfaces: the agent's
-is the tool, knowledge and code surface it reasons through, under the operating contract
-(`packages/tcip-mcp/src/tcip_mcp/knowledge/operating-contract.md`); the breeder's is the GUI, the
-only surface they work through.
+leaves the method to the agent's own reasoning. There are two surfaces: the agent's is the tool,
+knowledge and code surface it reasons through, under the operating contract
+(`packages/tcip-mcp/src/tcip_mcp/knowledge/operating-contract.md`); a user's is the GUI, the only
+surface they work through.
 
 Scope today: 2D imagery, RGB and N-channel (GeoTIFF, NPZ, grayscale, and multispectral captures
 stored one file per band), in two capture shapes: per-plant photos from a phone, DSLR or ground rig,
@@ -54,7 +54,7 @@ delivery gate (`gate` in `delivery.py`):
                │ agent terminal                          ▼
 ┌──────────────┴───────────────────────────────────────────────────────┐
 │  FastAPI backend + React GUI (packages/tcip-web)                      │
-│  the breeder's tabs; the agent terminal; the tcip console dispatcher  │
+│  the user's tabs; the agent terminal; the tcip console dispatcher     │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -79,7 +79,7 @@ root, `<root>/.tcip/store.db`; imagery stays files). `tcip-store` depends on not
   building blocks (heads, necks, losses, derivations) and a library's own detector, held to the
   model contract; see the `pipeline-design` and `toolkit-inventory` skills.
 
-## The breeder's GUI
+## The user's GUI
 
 The GUI opens a workspace (a folder whose child directories are projects) and works on one project
 at a time, in six tabs: Setup (the project record, capture invariances, trait confirmation, plant
@@ -87,7 +87,7 @@ mapping), Annotate (labeling, review of model proposals, completion marks and fl
 (runs, an embedded TensorBoard, run comparison), Inference (jobs over photos or a mosaic), Results
 (deliveries and acknowledgments) and Meta (the project's friction reports and retrospectives). An
 agent terminal beside the tabs launches Claude Code, Codex or Antigravity on the open project; a
-launch resumes the row's last conversation when the backend's rule allows it and tells the breeder
+launch resumes the row's last conversation when the backend's rule allows it and tells the user
 why when it does not, and a switch of harness asks the running agent for a hand-off first.
 
 ## Setup
@@ -186,12 +186,12 @@ What an agent walks through on a first project, using the hazelnut catkin pilot 
 example. Each tool's full signature is in its description; this is the order, not the interface.
 
 1. `initialize_project`: the project's display name, site and capture invariances, each asked of
-   the breeder.
+   the user.
 2. `ingest_images`: copies the photos into `images/<capture date>/` by the date each file states,
    undated ones under `undated/`; `state_capture_date` re-dates them.
 3. `register_dataset` and `write_subject_registry`: the dataset's identity, and the subjects (object
-   classes) and attributes the breeder names.
-4. Labeling in the Annotate tab, by the breeder, with proposals from `propose_annotations` to accept
+   classes) and attributes the user names.
+4. Labeling in the Annotate tab, by the user, with proposals from `propose_annotations` to accept
    or correct. An image with nothing to label is marked done there; an empty label document alone
    is never a negative.
 5. `draw_splits` (or `plant_aware_group_splits`, grouping by plant): a leakage-free
