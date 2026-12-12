@@ -374,6 +374,29 @@ def test_random_rotation_detection_keeps_boxes_valid() -> None:
     assert len(t["labels"]) == len(boxes)
 
 
+def test_random_rotation_turns_each_box_with_the_picture() -> None:
+    import random as _random
+
+    import numpy as np
+
+    from tests._producer_fixtures import painted_frame
+
+    _random.seed(0)
+    extent = (120, 50, 160, 80)
+    img = painted_frame(200, 160, 0, [(extent, 255)], mode="L")
+    rotation = RandomRotation(degrees=180, p=1.0)
+    for _ in range(20):
+        out, t = rotation(
+            img,
+            {
+                "boxes": torch.tensor([[float(c) for c in extent]]),
+                "labels": torch.tensor([1]),
+            },
+        )
+        turned = _mask_bbox(torch.as_tensor(np.array(out)) > 127)
+        assert t["boxes"][0].tolist() == pytest.approx(turned, abs=2)
+
+
 def test_random_rotation_classification_passthrough() -> None:
     img = Image.new("RGB", (64, 64), (100, 100, 100))
     out, t = RandomRotation(degrees=90, p=1.0)(img, {"labels": 3})
