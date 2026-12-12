@@ -390,8 +390,8 @@ class RandomRotation(_Transform):
                 xs, ys = [], []
                 for px, py in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)):
                     dx, dy = px - cx, py - cy
-                    xs.append(cx + dx * cos_t - dy * sin_t)
-                    ys.append(cy + dx * sin_t + dy * cos_t)
+                    xs.append(cx + dx * cos_t + dy * sin_t)
+                    ys.append(cy - dx * sin_t + dy * cos_t)
                 new_boxes.append([min(xs), min(ys), max(xs), max(ys)])
             nb = torch.tensor(new_boxes, dtype=boxes.dtype)
             nb[:, [0, 2]] = nb[:, [0, 2]].clamp(min=0, max=w)
